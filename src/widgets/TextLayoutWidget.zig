@@ -1571,11 +1571,13 @@ fn addTextExInner(self: *TextLayoutWidget, text_in: []const u8, action: AddTextE
     _ = dvui.clip(self.data().contentRectScale().r);
     self.newline = false;
 
-    var txt = dvui.toUtf8(cw.lifo(), text_in) catch |err| blk: {
+    const txt_utf8 = dvui.toUtf8(cw.lifo(), text_in) catch |err| blk: {
         dvui.logError(@src(), err, "Failed to convert to utf8", .{});
         break :blk text_in;
     };
-    defer if (txt.ptr != text_in.ptr) cw.lifo().free(txt);
+    defer if (txt_utf8.ptr != text_in.ptr) cw.lifo().free(txt_utf8);
+
+    var txt = txt_utf8; // this is modified as we move through it
 
     const options = self.data().options.override(opts);
     const font = options.fontGet();
