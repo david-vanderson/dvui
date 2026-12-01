@@ -1343,7 +1343,7 @@ pub fn addDvuiModule(
         .optimize = optimize,
         // NOTE: see sdl3_sanitize_c in linkSdl3 -- same ubsan-runtime-not-bundled issue for
         // the C sources this module compiles directly (e.g. vendor/stb/*.c below).
-        .sanitize_c = if (target.result.os.tag == .ios) .off else null,
+        .sanitize_c = if (target.result.os.tag == .ios or target.result.cpu.arch.isWasm()) .off else null,
         .imports = &.{
             .{
                 .name = "dvui-c",
