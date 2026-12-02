@@ -2104,6 +2104,14 @@ pub fn SDL_keymod_to_dvui(keymod: u16) dvui.enums.Mod {
     return @as(dvui.enums.Mod, @fromBackingInt(@intCast(m)));
 }
 
+test "SDL plus key is distinct from equals and keypad plus" {
+    try std.testing.expectEqual(dvui.enums.Key.equal, SDL_keysym_to_dvui(c.SDLK_EQUALS));
+    try std.testing.expectEqual(dvui.enums.Key.kp_add, SDL_keysym_to_dvui(c.SDLK_KP_PLUS));
+    try std.testing.expectEqual(dvui.enums.Key.minus, SDL_keysym_to_dvui(c.SDLK_MINUS));
+    try std.testing.expect(SDL_keymod_to_dvui(if (sdl3) c.SDL_KMOD_LSHIFT else c.KMOD_LSHIFT).shift());
+    try std.testing.expectEqualStrings("plus", @tagName(SDL_keysym_to_dvui(c.SDLK_PLUS)));
+}
+
 pub fn SDL_keysym_to_dvui(keysym: i32) dvui.enums.Key {
     return switch (keysym) {
         if (sdl3) c.SDLK_A else c.SDLK_a => .a,
@@ -2204,6 +2212,7 @@ pub fn SDL_keysym_to_dvui(keysym: i32) dvui.enums.Key {
         c.SDLK_BACKSPACE => .backspace,
         c.SDLK_SPACE => .space,
         c.SDLK_MINUS => .minus,
+        c.SDLK_PLUS => .plus,
         c.SDLK_EQUALS => .equal,
         c.SDLK_LEFTBRACKET => .left_bracket,
         c.SDLK_RIGHTBRACKET => .right_bracket,

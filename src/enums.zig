@@ -445,6 +445,7 @@ pub const Key = enum {
     squared, // azerty: just left of the 1 key
 
     unknown,
+    plus,
 
     /// True if the key is any shift/control/alt/command/altgr key.
     pub fn isModifier(self: Key) bool {
