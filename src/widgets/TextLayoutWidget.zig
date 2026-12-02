@@ -151,6 +151,11 @@ const State = struct {
 
 const cache_layout_debug = false;
 
+const CursorUpDown = struct {
+    pt: Point, // estimate of where the new cursor will be, useful to know what we have to run
+    line: usize, // line we actually want, useful when lines have different fonts
+};
+
 wd: WidgetData,
 state: *State,
 corners: [4]?Rect = @splat(null),
@@ -221,8 +226,8 @@ sel_move: union(enum) {
     // - this can be pipelined, so we might get more count on the same frame 2
     // we are adjusting for the previous count
     cursor_updown: struct {
-        count: i8 = 0, // positive is down (get this on frame 1, set pt once we see the cursor)
-        pt: ?Point = null, // get this on frame 2
+        count: i8 = 0, // positive is down (get this on frame 1, set pt/line once we see the cursor)
+        updown: ?CursorUpDown = null, // get this on frame 2
         select: bool = true, // false - move cursor, true - change selection
     },
 
@@ -349,11 +354,11 @@ pub fn init(self: *TextLayoutWidget, src: std.builtin.SourceLocation, init_opts:
         }
     }
 
-    if (dvui.dataGet(null, self.data().id, "_sel_move_cursor_updown_pt", Point)) |p| {
-        self.sel_move = .{ .cursor_updown = .{ .pt = p } };
-        dvui.dataRemove(null, self.data().id, "_sel_move_cursor_updown_pt");
-        if (dvui.dataGet(null, self.data().id, "_sel_move_cursor_updown_select", bool)) |cud| {
-            self.sel_move.cursor_updown.select = cud;
+    if (dvui.dataGet(null, self.data().id, "_sel_move_cursor_updown", CursorUpDown)) |cud| {
+        self.sel_move = .{ .cursor_updown = .{ .updown = cud } };
+        dvui.dataRemove(null, self.data().id, "_sel_move_cursor_updown");
+        if (dvui.dataGet(null, self.data().id, "_sel_move_cursor_updown_select", bool)) |cud_sel| {
+            self.sel_move.cursor_updown.select = cud_sel;
             dvui.dataRemove(null, self.data().id, "_sel_move_cursor_updown_select");
         }
     }
@@ -428,8 +433,11 @@ pub fn init(self: *TextLayoutWidget, src: std.builtin.SourceLocation, init_opts:
 
                         self.sel_pts[0].?.y = @min(self.sel_pts[0].?.y, self.sel_pts[1].?.y);
 
+                        // ensure for single-line text entries the draggable can't go above/below line
+                        self.sel_pts[0].?.y = std.math.clamp(self.sel_pts[0].?.y, 0, self.data().contentRect().h);
+
                         dvui.scrollDrag(.{
-                            .mouse_pt = e.evt.mouse.p,
+                            .mouse_pt = corner,
                             .screen_rect = self.data().rectScale().r,
                         });
                     }
@@ -441,10 +449,10 @@ pub fn init(self: *TextLayoutWidget, src: std.builtin.SourceLocation, init_opts:
                 defer path.deinit();
 
                 path.addPoint(.{ .x = fcrs.r.x + fcrs.r.w, .y = fcrs.r.y });
-                path.addArc(.{ .x = fcrs.r.x + fcrs.r.w / 2, .y = fcrs.r.y + fcrs.r.h / 2 }, fcrs.r.w / 2, std.math.pi, 0, true);
+                path.addArc(.{ .x = fcrs.r.x + fcrs.r.w / 2, .y = fcrs.r.y + fcrs.r.h / 2 }, fcrs.r.w / 2, std.math.pi, 0);
 
                 path.build().fillConvex(.{ .color = control_opts.color(.fill) });
-                path.build().stroke(.{ .thickness = 1.0 * fcrs.s, .color = self.data().options.color(.border), .closed = true });
+                dvui.Path.stroke(&.{path.build()}, .{ .thickness = 1.0 * fcrs.s, .color = self.data().options.color(.border), .closed = true });
             }
 
             dvui.dataSet(null, fc.data().id, "_offset", offset);
@@ -497,8 +505,11 @@ pub fn init(self: *TextLayoutWidget, src: std.builtin.SourceLocation, init_opts:
 
                         self.sel_pts[1].?.y = @max(self.sel_pts[0].?.y, self.sel_pts[1].?.y);
 
+                        // ensure for single-line text entries the draggable can't go above/below line
+                        self.sel_pts[1].?.y = std.math.clamp(self.sel_pts[1].?.y, 0, self.data().contentRect().h);
+
                         dvui.scrollDrag(.{
-                            .mouse_pt = e.evt.mouse.p,
+                            .mouse_pt = corner,
                             .screen_rect = self.data().rectScale().r,
                         });
                     }
@@ -510,10 +521,10 @@ pub fn init(self: *TextLayoutWidget, src: std.builtin.SourceLocation, init_opts:
                 defer path.deinit();
 
                 path.addPoint(.{ .x = fcrs.r.x, .y = fcrs.r.y });
-                path.addArc(.{ .x = fcrs.r.x + fcrs.r.w / 2, .y = fcrs.r.y + fcrs.r.h / 2 }, fcrs.r.w / 2, std.math.pi, 0, true);
+                path.addArc(.{ .x = fcrs.r.x + fcrs.r.w / 2, .y = fcrs.r.y + fcrs.r.h / 2 }, fcrs.r.w / 2, std.math.pi, 0);
 
                 path.build().fillConvex(.{ .color = control_opts.color(.fill) });
-                path.build().stroke(.{ .thickness = 1.0 * fcrs.s, .color = self.data().options.color(.border), .closed = true });
+                dvui.Path.stroke(&.{path.build()}, .{ .thickness = 1.0 * fcrs.s, .color = self.data().options.color(.border), .closed = true });
             }
 
             dvui.dataSet(null, fc.data().id, "_offset", offset);
@@ -681,12 +692,18 @@ fn selMovePre(self: *TextLayoutWidget, txt: []const u8, end: usize, text_rect: R
         },
         .char_left_right => {},
         .cursor_updown => |*cud| {
-            if (cud.pt) |p| {
-                if (self.findPoint(p, text_rect, self.bytes_seen, text_line, options)) |ba| {
-                    self.selection.moveCursor(ba.byte, cud.select);
-                    self.selection.affinity = ba.affinity;
-                    cud.pt = null;
-                } else {
+            if (cud.updown) |ud| {
+                var found = false;
+                if (ud.line == self.line) {
+                    if (self.findPoint(.{ .x = ud.pt.x, .y = text_rect.y }, text_rect, self.bytes_seen, text_line, options)) |ba| {
+                        found = true;
+                        self.selection.moveCursor(ba.byte, cud.select);
+                        self.selection.affinity = ba.affinity;
+                        cud.updown = null;
+                    }
+                }
+
+                if (!found) {
                     // haven't found it yet, keep cursor at end to not trigger cursor_seen
                     self.selection.moveCursor(self.bytes_seen + end, cud.select);
                 }
@@ -762,12 +779,12 @@ fn lineBreak(self: *TextLayoutWidget) void {
             }
         },
         .cursor_updown => |*cud| {
-            if (cud.pt) |p| {
-                if (p.y < self.insert_pt.y) {
+            if (cud.updown) |ud| {
+                if (ud.line == self.line) {
                     // point was right of previous line, no newline
                     self.selection.moveCursor(self.bytes_seen, cud.select);
                     self.selection.affinity = .before;
-                    cud.pt = null;
+                    cud.updown = null;
 
                     self.cursorSeen();
                 }
@@ -1045,15 +1062,22 @@ fn cursorSeen(self: *TextLayoutWidget) void {
         },
         .cursor_updown => |*cud| {
             if (cud.count != 0) {
-                // If we had cursor_updown.pt from last frame, we don't get
+                // If we had cud.updown from last frame, we don't get
                 // cursor_seen until we've moved the cursor to that point
-                const cr_new = cr.plus(.{ .y = @as(f32, @floatFromInt(cud.count)) * cr.h });
-                const updown_pt = cr_new.topLeft().plus(.{ .y = cr_new.h / 2 });
+
+                // We only need pt.x, but pt.y is used when cache_layout is
+                // true to determine what text needs to be run, so push it far
+                // enough that we can be reasonably sure we'll run the text
+                // where the cursor will end up.
+                const updown: CursorUpDown = .{
+                    .pt = .{ .x = cr.x + cr.w / 2, .y = cr.y + @as(f32, @floatFromInt(cud.count)) * cr.h * 3 },
+                    .line = if (cud.count > 0) self.line + @as(usize, @intCast(cud.count)) else self.line -| @as(usize, @intCast(-cud.count)),
+                };
                 cud.count = 0;
 
-                // forward the pixel position we want the cursor to be in to
+                // forward the pixel position and line we want the cursor to be in to
                 // the next frame
-                dvui.dataSet(null, self.data().id, "_sel_move_cursor_updown_pt", updown_pt);
+                dvui.dataSet(null, self.data().id, "_sel_move_cursor_updown", updown);
                 dvui.dataSet(null, self.data().id, "_sel_move_cursor_updown_select", cud.select);
                 dvui.refresh(null, @src(), self.data().id);
 
@@ -1250,12 +1274,12 @@ fn cacheLayoutNeeded(self: *TextLayoutWidget) CacheLayoutNeed {
             }
         },
         .cursor_updown => |*cud| {
-            if (cud.pt) |p| {
-                // found cursor last frame, need to include p this frame
-                vr.y = @min(vr.y, p.y);
-                vr.h = @max(vr.h, p.y);
-                vr.x = @min(vr.x, p.x);
-                vr.w = @max(vr.w, p.x);
+            if (cud.updown) |ud| {
+                // found cursor last frame, need to include pt this frame
+                vr.y = @min(vr.y, ud.pt.y);
+                vr.h = @max(vr.h, ud.pt.y);
+                vr.x = @min(vr.x, ud.pt.x);
+                vr.w = @max(vr.w, ud.pt.x);
                 exclude_cursor = true;
             } else {
                 // we are looking for the cursor to move from
@@ -1547,16 +1571,23 @@ fn addTextExInner(self: *TextLayoutWidget, text_in: []const u8, action: AddTextE
     _ = dvui.clip(self.data().contentRectScale().r);
     self.newline = false;
 
-    var txt = dvui.toUtf8(cw.lifo(), text_in) catch |err| blk: {
+    const txt_utf8 = dvui.toUtf8(cw.lifo(), text_in) catch |err| blk: {
         dvui.logError(@src(), err, "Failed to convert to utf8", .{});
         break :blk text_in;
     };
-    defer if (txt.ptr != text_in.ptr) cw.lifo().free(txt);
+    defer if (txt_utf8.ptr != text_in.ptr) cw.lifo().free(txt_utf8);
+
+    var txt = txt_utf8; // this is modified as we move through it
 
     const options = self.data().options.override(opts);
     const font = options.fontGet();
     const msize = font.sizeM(1, 1);
-    const line_height = font.lineHeight();
+    var line_height = font.lineHeight();
+    if (dvui.snapToPixels()) {
+        // keep the selection fill from overlapping between lines
+        const rs = self.data().contentRectScale();
+        line_height = @round(line_height * rs.s) / rs.s;
+    }
 
     var container_width = self.data().contentRect().w;
     if (dvui.firstFrame(self.data().id) or container_width == 0) {
@@ -1696,7 +1727,6 @@ fn addTextExInner(self: *TextLayoutWidget, text_in: []const u8, action: AddTextE
             // both mean dropping to next line will give us more space
             if (s.w > width and (linewidth < container_width or self.insert_pt.x > linestart)) {
                 self.checkAscent();
-                self.line += 1;
                 self.insert_pt.y += self.current_line_height;
                 self.insert_pt.x = 0;
                 self.current_line_height = 0;
@@ -1704,6 +1734,7 @@ fn addTextExInner(self: *TextLayoutWidget, text_in: []const u8, action: AddTextE
                 self.current_line_ascent_recorded = 0;
 
                 self.lineBreak();
+                self.line += 1;
 
                 self.first_byte_in_line = self.bytes_seen;
 
@@ -1735,6 +1766,16 @@ fn addTextExInner(self: *TextLayoutWidget, text_in: []const u8, action: AddTextE
             self.current_line_ascent = ascent;
         }
 
+        // vrect is the visible height of this text, even if other text on the line is larger, see trect below
+        const max_ascent = @max(self.current_line_ascent, self.current_line_ascent_recorded);
+        const ty = self.insert_pt.y + (max_ascent - ascent);
+        const vrect: Rect = .{
+            .x = self.insert_pt.x,
+            .y = ty,
+            .w = s.w,
+            .h = s.h,
+        };
+
         // see if selection needs to be updated
 
         // if the text changed our selection might be in the middle of utf8 chars, so fix it up
@@ -1751,50 +1792,50 @@ fn addTextExInner(self: *TextLayoutWidget, text_in: []const u8, action: AddTextE
         }
 
         if (action != .none) {
+            // For clicks/hover, we only want the visible text, not area above/below (if different ascents)
             if (self.cursor_pt) |p| {
-                const rs = Rect{ .x = self.insert_pt.x, .y = self.insert_pt.y, .w = s.w, .h = s.h };
-                if (p.x > rs.x and p.x < (rs.x + rs.w) and p.y > rs.y and p.y < (rs.y + rs.h)) {
+                if (p.x > vrect.x and p.x < (vrect.x + vrect.w) and p.y > vrect.y and p.y < (vrect.y + vrect.h)) {
                     // point is in this text
                     if (action == .click) {
                         dvui.cursorSet(.hand);
                     } else if (action == .hover) {
-                        ret = .{ .event = self.cursor_event.?, .rect = rs };
+                        ret = .{ .event = self.cursor_event.?, .rect = vrect };
                     }
                 }
             }
 
             if (self.click_pt) |p| {
-                const rs = Rect{ .x = self.insert_pt.x, .y = self.insert_pt.y, .w = s.w, .h = s.h };
-                if (p.x > rs.x and p.x < (rs.x + rs.w) and p.y > rs.y and p.y < (rs.y + rs.h)) {
+                if (p.x > vrect.x and p.x < (vrect.x + vrect.w) and p.y > vrect.y and p.y < (vrect.y + vrect.h)) {
                     if (action == .click) {
-                        ret = .{ .event = self.click_event.?, .rect = rs };
+                        ret = .{ .event = self.click_event.?, .rect = vrect };
                     }
                 }
             }
         }
 
         // handle selection movement
-        const text_rect = Rect{ .x = self.insert_pt.x, .y = self.insert_pt.y, .w = s.w, .h = s.h };
-        self.selMovePre(txt, end, text_rect, options);
+        // ceil line height to ensure no gap between lines
+        // trect is the full height, even if this text is smaller, see vrect above
+        const trect = Rect{ .x = self.insert_pt.x, .y = self.insert_pt.y, .w = s.w, .h = @ceil(self.current_line_height) };
+        self.selMovePre(txt, end, trect, options);
 
         if (self.sel_pts[0] != null or self.sel_pts[1] != null) {
             var sel_bytes = [2]?usize{ null, null };
             for (self.sel_pts, 0..) |maybe_pt, i| {
                 if (maybe_pt) |p| {
-                    const rs = Rect{ .x = self.insert_pt.x, .y = self.insert_pt.y, .w = s.w, .h = s.h };
-                    if (p.y < rs.y or (p.y < (rs.y + rs.h) and p.x < rs.x)) {
+                    if (p.y < trect.y or (p.y < (trect.y + trect.h) and p.x < trect.x)) {
                         // point is before this text
                         sel_bytes[i] = self.bytes_seen;
                         self.sel_pts[i] = null;
-                    } else if (p.y < (rs.y + rs.h) and p.x < (rs.x + rs.w)) {
+                    } else if (p.y < (trect.y + trect.h) and p.x < (trect.x + trect.w)) {
                         // point is in this text
-                        const how_far = p.x - rs.x;
+                        const how_far = p.x - trect.x;
                         var pt_end: usize = undefined;
                         _ = font.textSizeEx(txt, .{ .kerning = self.kerning, .max_width = how_far, .end_idx = &pt_end, .end_metric = .nearest });
                         sel_bytes[i] = self.bytes_seen + pt_end;
                         self.sel_pts[i] = null;
                     } else {
-                        if (self.newline and p.y < (rs.y + rs.h)) {
+                        if (self.newline and p.y < (trect.y + trect.h)) {
                             // point is after this text on this same horizontal line
                             sel_bytes[i] = self.bytes_seen + end - 1;
                             self.sel_pts[i] = null;
@@ -1825,12 +1866,12 @@ fn addTextExInner(self: *TextLayoutWidget, text_in: []const u8, action: AddTextE
         // height in case we are calling textSize with an empty slice)
         if (self.selection.start >= self.bytes_seen and self.selection.start <= self.bytes_seen + end) {
             const start_off = font.textSize(txt[0..self.selection.start -| self.bytes_seen]);
-            self.sel_start_r_new = .{ .x = self.insert_pt.x + start_off.w, .y = self.insert_pt.y, .w = 1, .h = s.h };
+            self.sel_start_r_new = .{ .x = self.insert_pt.x + start_off.w, .y = self.insert_pt.y, .w = 1, .h = self.current_line_height };
         }
 
         if (self.selection.end >= self.bytes_seen and self.selection.end <= self.bytes_seen + end) {
             const end_off = font.textSize(txt[0..self.selection.end -| self.bytes_seen]);
-            self.sel_end_r_new = .{ .x = self.insert_pt.x + end_off.w, .y = self.insert_pt.y, .w = 1, .h = s.h };
+            self.sel_end_r_new = .{ .x = self.insert_pt.x + end_off.w, .y = self.insert_pt.y, .w = 1, .h = self.current_line_height };
         }
 
         if (!self.cursor_seen and (self.selection.cursor < self.bytes_seen + end or (self.selection.cursor == self.bytes_seen + end and self.selection.affinity == .before))) {
@@ -1838,7 +1879,7 @@ fn addTextExInner(self: *TextLayoutWidget, text_in: []const u8, action: AddTextE
             const cursor_offset = self.selection.cursor - self.bytes_seen;
             const text_to_cursor = txt[0..cursor_offset];
             const size = font.textSize(text_to_cursor);
-            self.cursor_rect = Rect{ .x = self.insert_pt.x + size.w, .y = self.insert_pt.y, .w = 1, .h = s.h };
+            self.cursor_rect = Rect{ .x = self.insert_pt.x + size.w, .y = vrect.y, .w = 1, .h = vrect.h };
 
             self.selMoveText(text_to_cursor, self.bytes_seen);
             self.cursorSeen(); // might alter selection
@@ -1848,10 +1889,9 @@ fn addTextExInner(self: *TextLayoutWidget, text_in: []const u8, action: AddTextE
         }
 
         { // Scope here is for deallocating rtxt before handling copying to clipboard on the arena
-            const max_ascent = @max(self.current_line_ascent, self.current_line_ascent_recorded);
-            const y = self.insert_pt.y + (max_ascent - ascent);
-            const r: Rect = .{ .x = self.insert_pt.x, .y = y, .w = s.w, .h = @min(s.h, self.data().contentRect().h - y) };
-            const rs = self.screenRectScale(r);
+            var vrect_visible = vrect;
+            vrect_visible.h = @min(vrect.h, self.data().contentRect().h - vrect.y);
+            const rs = self.screenRectScale(vrect_visible);
             //std.debug.print("renderText: {} {s}\n", .{ rs.r, txt[0..end] });
             const rtxt = txt[0..end];
 
@@ -1862,7 +1902,7 @@ fn addTextExInner(self: *TextLayoutWidget, text_in: []const u8, action: AddTextE
                             .name = "Text Run",
                             .role = .text_run,
                             .id_extra = self.bytes_seen,
-                            .rect = r,
+                            .rect = vrect_visible,
                         });
                         defer text_run_widget.deinit();
                         self.textrun_last = .{ .node_id = text_run_widget.data().id, .pos = self.bytes_seen + end };
@@ -1966,13 +2006,12 @@ fn addTextExInner(self: *TextLayoutWidget, text_in: []const u8, action: AddTextE
         if (!self.cursor_seen) {
             // until we see the cursor, record the last position it could be
             // in, could be moving to a new line next iteration
-            self.cursor_rect = Rect{ .x = self.insert_pt.x, .y = self.insert_pt.y, .w = 1, .h = s.h };
+            self.cursor_rect = Rect{ .x = self.insert_pt.x, .y = vrect.y, .w = 1, .h = vrect.h };
         }
 
         // move insert_pt to next line if we have more text
         if (self.newline or (self.break_lines and txt.len > 0)) {
             self.checkAscent();
-            self.line += 1;
             self.insert_pt.y += self.current_line_height;
             self.insert_pt.x = 0;
             self.current_line_height = 0;
@@ -1997,11 +2036,12 @@ fn addTextExInner(self: *TextLayoutWidget, text_in: []const u8, action: AddTextE
                 }
 
                 if (self.insert_pt.y > last_bh_height + BytePos.y_sep) {
-                    self.byte_height_ready = .{ .byte = self.bytes_seen, .dist = self.insert_pt.y, .line = self.line, .width = self.byte_height_width };
+                    self.byte_height_ready = .{ .byte = self.bytes_seen, .dist = self.insert_pt.y, .line = self.line + 1, .width = self.byte_height_width };
                 }
             } else if (txt.len > 0) {
                 self.lineBreak();
             }
+            self.line += 1;
 
             self.first_byte_in_line = self.bytes_seen;
         }
@@ -2151,18 +2191,18 @@ pub fn addTextDone(self: *TextLayoutWidget, opts: Options) void {
         for (self.byte_heights_new.items) |bhn| {
             std.debug.print("bh: {d} - {d} {d} width {d}\n", .{ bhn.byte, bhn.line, bhn.dist, bhn.width });
             if (bhn.dist < 0) {
-                const p: dvui.Path = .{ .points = &.{
-                    crs.pointToPhysical(.{ .x = -bhn.dist, .y = bhn.width - 10 }),
-                    crs.pointToPhysical(.{ .x = -bhn.dist, .y = bhn.width + 20 }),
-                } };
-                p.stroke(.{ .thickness = 1, .color = .red });
+                var path: dvui.Path.Builder = .init(dvui.currentWindow().lifo());
+                defer path.deinit();
+                path.addPoint(crs.pointToPhysical(.{ .x = -bhn.dist, .y = bhn.width - 10 }));
+                path.addPoint(crs.pointToPhysical(.{ .x = -bhn.dist, .y = bhn.width + 20 }));
+                dvui.Path.stroke(&.{path.build()}, .{ .thickness = 1, .color = .red });
             } else {
                 last_y = bhn.dist;
-                const p: dvui.Path = .{ .points = &.{
-                    crs.pointToPhysical(.{ .x = 0, .y = bhn.dist }),
-                    crs.pointToPhysical(.{ .x = 100, .y = bhn.dist }),
-                } };
-                p.stroke(.{ .thickness = 1, .color = .red });
+                var path: dvui.Path.Builder = .init(dvui.currentWindow().lifo());
+                defer path.deinit();
+                path.addPoint(crs.pointToPhysical(.{ .x = 0, .y = bhn.dist }));
+                path.addPoint(crs.pointToPhysical(.{ .x = 100, .y = bhn.dist }));
+                dvui.Path.stroke(&.{path.build()}, .{ .thickness = 1, .color = .red });
             }
         }
     }
@@ -2215,9 +2255,9 @@ pub fn addTextDone(self: *TextLayoutWidget, opts: Options) void {
         },
         .char_left_right => {},
         .cursor_updown => |*cud| {
-            if (cud.pt) |_| {
+            if (cud.updown) |_| {
                 self.selection.moveCursor(self.bytes_seen, cud.select);
-                cud.pt = null;
+                cud.updown = null;
             }
         },
         .word_left_right => {},

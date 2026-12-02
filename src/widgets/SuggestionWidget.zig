@@ -4,6 +4,7 @@ pub const SuggestionWidget = @This();
 options: Options,
 init_options: InitOptions,
 
+subwindow_id: dvui.Id,
 menu: MenuWidget,
 drop: ?*FloatingMenuWidget = null,
 drop_mi: ?MenuItemWidget = null,
@@ -24,6 +25,7 @@ pub const InitOptions = struct {
 /// It's expected to call this when `self` is `undefined`
 pub fn init(self: *SuggestionWidget, src: std.builtin.SourceLocation, init_opts: InitOptions, opts: Options) void {
     self.* = .{
+        .subwindow_id = dvui.subwindowCurrentId(),
         .options = defaults.override(opts),
         .init_options = init_opts,
         // SAFETY: Set bellow
@@ -46,7 +48,7 @@ pub fn open(self: *SuggestionWidget) void {
 }
 
 pub fn close(self: *SuggestionWidget) void {
-    self.menu.submenus_activated = false;
+    self.menu.close(); // focuses the originating subwindow
 }
 
 pub fn dropped(self: *SuggestionWidget) bool {
@@ -56,7 +58,8 @@ pub fn dropped(self: *SuggestionWidget) bool {
     }
 
     if (self.menu.submenus_activated) {
-        self.drop = dvui.floatingMenu(@src(), .{ .from = self.init_options.rs.r.toNatural() }, self.options);
+        // stay_above_parent true means touch editing handles will go above these suggestions
+        self.drop = dvui.floatingMenu(@src(), .{ .stay_above_parent = true, .from = self.init_options.rs.r.toNatural() }, self.options);
         if (dvui.firstFrame(self.drop.?.data().id)) {
             // don't take focus away from text_entry when showing the suggestions
             dvui.focusWidget(self.init_options.text_entry_id, null, null);
@@ -98,6 +101,11 @@ pub fn addChoice(self: *SuggestionWidget) *MenuItemWidget {
     self.drop_mi.?.processEvents();
     if (self.drop_mi.?.data().id == dvui.focusedWidgetId()) {
         self.selected_index = self.drop_mi_index;
+
+        // keep text entry subwindow focused, helps in touch environments so
+        // the textEntry will keep requesting text input during a finger
+        // press/release
+        dvui.focusSubwindow(self.subwindow_id, null);
     }
     if (self.selected_index == self.drop_mi_index) {
         if (self.activate_selected) {

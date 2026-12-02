@@ -25,8 +25,8 @@
             .hash = "SDL-2.32.10-JToi34a4EgEYfCUCjSrKCF6Kmryc7Km9YP6k1qEyDMAz",
         },
         .sdl3 = .{
-            .url = "git+https://github.com/allyourcodebase/SDL#26ea74f20ed8c80b0ed0027bc0a7684967cdc243",
-            .hash = "sdl-1.0.6+3.4.18-i4QD0eENqgBF05QqwFxQm937mtl5sNDidtSmvG38hHKz",
+            .url = "git+https://github.com/allyourcodebase/SDL?ref=main#c487899ddf4fb116e090b6c03d1acf190190124c",
+            .hash = "sdl-1.0.12+3.4.18-i4QD0RgPqgDRMeF4ALfge3F7OdExzop5V1Qer82VQuOm",
             .lazy = true,
         },
         .freetype = .{
@@ -40,8 +40,8 @@
             .lazy = true,
         },
         .wio = .{
-            .url = "git+https://github.com/ypsvlq/wio.git#e923d9051d2fae9125bcd3b255cea7f28105dcb3",
-            .hash = "wio-0.0.0-8xHrr3oTCAAXDVug4r82SZYOjCKJUdLU2JlUrwjCQee_",
+            .url = "git+https://github.com/ypsvlq/wio.git#84ca69a1bc26913936e7625460d1fbd4e44083a2",
+            .hash = "wio-0.0.0-8xHrr2geCAB1K__HXVz2I-UJYkM7BEABj4KRMalqWtQ5",
             .lazy = true,
         },
         .opengl = .{
@@ -73,9 +73,8 @@
         },
         // for rendering tvg icons
         .svg2tvg = .{
-            .url = "git+https://github.com/nat3Github/zig-lib-svg2tvg#b41ef1eb5b432c9026deaad31046789247a1fe29",
-            .hash = "svg2tvg-0.0.0-HpMZuXH9BQA3K8zSdy8LfbrbuWwOYyZdvQa55n2KTCbv",
-            .lazy = true,
+            .url = "git+https://github.com/nat3Github/zig-lib-svg2tvg#83e66028287e9fb84bd0ee10eaab5fb0e40d8baa",
+            .hash = "svg2tvg-0.0.0-HpMZuXb_CQDU9IZ2ohBoxwfC4_unmDjzqYFCxcN0-ybo",
         },
         .accesskit = .{
             .url = "https://github.com/AccessKit/accesskit-c/releases/download/0.23.0/accesskit-c-0.23.0.zip",
@@ -119,8 +118,8 @@
             .lazy = true,
         },
         .pugl = .{
-            .url = "git+https://github.com/bandithedoge/pugl.zig#fed6bb5f3c98e43a85736ea0574714cab35b5f1c",
-            .hash = "pugl-0.1.0-CUvtTqRjAQAQ2sX-zW39HvOnN8MLoyJQneShRiBG8F4n",
+            .url = "git+https://github.com/bandithedoge/pugl.zig.git#6da6b192b567033f22ff731e6e60b74efedcda6c",
+            .hash = "pugl-0.1.0-CUvtTrt4AQCSOZUHA06CYXroiRo6R4KKifyrmf_Wg7MS",
             .lazy = true,
         },
         .translate_c = .{

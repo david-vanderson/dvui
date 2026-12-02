@@ -123,6 +123,7 @@ pub fn content() ?dvui.App.Result {
     tl.format("Current backend: {s}", .{@tagName(dvui.backend.kind)}, .{});
     if (dvui.backend.kind == .web) {
         tl.format(" : {s}", .{if (dvui.backend.wasm.wasm_about_webgl2() == 1) "webgl2" else "webgl (no mipmaps)"}, .{});
+        tl.format("\n url: {s}", .{std.mem.sliceTo(dvui.backend.wasm.wasm_url(), 0)}, .{});
     }
     tl.deinit();
 
@@ -181,32 +182,6 @@ pub fn content() ?dvui.App.Result {
 
     if (dvui.button(@src(), "Debug Window", .{}, .{})) {
         dvui.toggleDebugWindow();
-    }
-
-    const os_win_label = if (extra_os_win) "Close the Os Window" else "Extra OS Window (experimental)";
-    if (dvui.button(@src(), os_win_label, .{}, .{})) {
-        extra_os_win = !extra_os_win;
-    }
-    if (extra_os_win) {
-        const os_win = dvui.osWindow(
-            @src(),
-            .{ .title = "Child os window (or so I hope)", .size = .{ .w = 500, .h = 300 } },
-            .{ .open_flag = &extra_os_win },
-        );
-        defer os_win.deinit();
-        const b = dvui.box(@src(), .{}, .{ .background = true, .corners = .{
-            .tl = .square,
-            .tr = .square,
-            .br = .default,
-            .bl = .default,
-        } });
-        defer b.deinit();
-        if (dvui.expander(@src(), "Show me a Spinner !!", .{ .default_expanded = false }, .{})) {
-            dvui.spinner(@src(), .{});
-        }
-        if (dvui.button(@src(), "Close me", .{}, .{})) {
-            extra_os_win = false;
-        }
     }
 
     {

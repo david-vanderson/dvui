@@ -65,6 +65,7 @@ style: Style = .normal,
 line_height_factor: f32 = 1.2,
 underline: ?Underline = null,
 strike: ?Strike = null,
+letter_spacing: f32 = 0.0,
 
 pub const FindOptions = struct {
     family: []const u8,
@@ -144,6 +145,12 @@ pub fn withStrike(self: Font, strike: ?Strike) Font {
     return r;
 }
 
+pub fn withLetterSpacing(self: Font, letter_spacing: f32) Font {
+    var r = self;
+    r.letter_spacing = letter_spacing;
+    return r;
+}
+
 pub fn familyName(self: *const Font) []const u8 {
     return string(&self.family);
 }
@@ -185,7 +192,7 @@ pub fn format(self: *const Font, writer: *std.Io.Writer) !void {
 
 /// Fonts that hash the same value use the same glyphs (same Font.Entry).
 pub fn hash(self: *const Font) u64 {
-    var h = dvui.fnv.init();
+    var h = dvui.Hasher.init(0);
     h.update(&self.family);
     h.update(std.mem.asBytes(&self.size));
     h.update(std.mem.asBytes(&self.weight));
@@ -345,7 +352,7 @@ pub fn textSizeEx(self: Font, text: []const u8, opts: TextSizeOptions) Size {
     }
     options.kerning = opts.kerning orelse cw.kerning;
 
-    var s = fce.textSizeRaw(cw.gpa, text, options) catch return .{ .w = 10, .h = 10 };
+    var s = fce.textSizeRaw(cw.gpa, text, options, self.letter_spacing) catch return .{ .w = 10, .h = 10 };
 
     if (opts.ascent_out) |ao| {
         ao.* = fce.ascent;
@@ -397,6 +404,13 @@ pub const FreeType = struct {
         bitmap_metrics_only: bool = false,
         _padding0: u9 = 0,
     };
+
+    /// Load flags for every glyph: the slot is loaded hinted and rasterized by
+    /// `Entry.loadGlyph`.  Forcing the autohinter is what makes small text crisp
+    /// under `snap_to_pixels` — with its native hinting, Vera leaves vertical
+    /// stems straddling two pixel columns at UI sizes (two grey columns, no
+    /// solid one), while the autohinter grid-fits them.
+    pub const glyph_load_flags: LoadFlags = .{ .force_autohint = true };
 
     pub fn intToError(err: c_int) !void {
         return switch (err) {

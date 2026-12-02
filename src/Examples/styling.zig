@@ -445,7 +445,7 @@ pub fn styling() void {
                     defer sbox.deinit();
 
                     // Star is deliberately concave: it must go through
-                    // earcut-based Path.fillTriangles (via Path.fill), not the
+                    // Path.fillTriangles (via Path.fill), not the
                     // convex fan path fillConvexTriangles uses.
                     const rs = sbox.data().contentRectScale();
                     var builder: dvui.Path.Builder = .init(dvui.currentWindow().arena());
@@ -478,7 +478,7 @@ pub fn styling() void {
                     builder.addPoint(rs.pointToPhysical(.{ .x = 40, .y = 90 }));
                     const line = builder.build();
 
-                    line.stroke(.{ .thickness = thickness.*, .color = demo });
+                    dvui.Path.stroke(&.{line}, .{ .thickness = thickness.*, .color = demo });
                 },
                 4 => {
                     var tbox = dvui.box(@src(), .{}, .{ .min_size_content = .{ .w = 200, .h = 100 } });

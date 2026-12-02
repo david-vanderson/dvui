@@ -7,7 +7,6 @@
 const std = @import("std");
 const dvui = @import("../dvui.zig");
 
-pub const fnv = std.hash.Fnv1a_64;
 
 const GridWidget = @This();
 
@@ -804,7 +803,8 @@ fn rowOffsetInternal(self: *GridWidget, row: usize, add_row_offsets: bool) f32 {
 
 pub const ColHeaderInitOptions = struct {
     col: usize,
-    resizable: bool = true,
+    /// Whether to set resizable bit for this column.  Default is true.
+    resizable: ?bool = null,
 };
 
 pub fn colHeader(self: *GridWidget, init_opts: ColHeaderInitOptions, opts: dvui.Options) *CellWidget {
@@ -847,7 +847,7 @@ pub fn colHeader(self: *GridWidget, init_opts: ColHeaderInitOptions, opts: dvui.
     }
 
     self.max_seen_col = @max(self.max_seen_col, @as(isize, @intCast(init_opts.col)));
-    var hash = fnv.init();
+    var hash = dvui.Hasher.init(0);
     hash.update("col");
     hash.update(std.mem.asBytes(&init_opts.col));
     hash.update("header");
@@ -863,9 +863,11 @@ pub fn colHeader(self: *GridWidget, init_opts: ColHeaderInitOptions, opts: dvui.
 
     self.cell_widget.init(@src(), .{ .grid = self, .col = init_opts.col, .row = std.math.maxInt(usize), .grid_focus = false }, defs.override(opts));
 
-    if (init_opts.col < self.col_resizable.len) self.col_resizable[init_opts.col] = init_opts.resizable;
+    if (init_opts.resizable) |r| {
+        if (init_opts.col < self.col_resizable.len) self.col_resizable[init_opts.col] = r;
+    }
 
-    if (init_opts.resizable) {
+    if (init_opts.resizable orelse true) {
         // column resizing
         var rs = self.cell_widget.data().rectScale();
         rs.r.x = rs.r.x + rs.r.w - COL_MIN_WIDTH * rs.s;
@@ -966,6 +968,9 @@ pub const CellOptions = struct {
     col: usize,
     row: usize,
     draw_focus: bool = true,
+
+    /// Whether to mark this column resizable bit.  Default true.
+    col_resizable: ?bool = null,
 };
 
 pub fn cell(self: *GridWidget, cell_opts: CellOptions, opts: dvui.Options) *CellWidget {
@@ -980,6 +985,10 @@ pub fn cell(self: *GridWidget, cell_opts: CellOptions, opts: dvui.Options) *Cell
         .w = self.colWidth(cell_opts.col),
         .h = self.rowHeight(cell_opts.row),
     };
+
+    if (cell_opts.col_resizable) |r| {
+        if (cell_opts.col < self.col_resizable.len) self.col_resizable[cell_opts.col] = r;
+    }
 
     const at_cursor = cell_opts.col == self.cursor.col and cell_opts.row == self.cursor.row;
     if (at_cursor) self.cell_found = true;
@@ -1297,7 +1306,7 @@ pub fn deinit(self: *GridWidget) void {
     }
 
     if (!self.layout_only) {
-        if (!self.cell_found) {
+        if (self.max_seen_row > 0 and self.max_seen_col > 0 and !self.cell_found) {
             if (self.cell_nearest) |cn| {
                 self.moveCursor(cn.col, cn.row);
             } else if (self.cell_dir.* == .next) {
@@ -1593,7 +1602,16 @@ pub fn deinit(self: *GridWidget) void {
 
             dvui.refresh(null, @src(), self.data().id);
         }
-        dvui.dataSetSlice(null, self.data().id, "__col_widths", self.col_widths);
+
+        if (self.max_seen_col >= self.cols) {
+            // if we saw any new columns, use the auto size for them
+            for (self.col_widths, 0..) |w, i| {
+                self.col_widths_auto.items[i] = w;
+            }
+            dvui.dataSetSlice(null, self.data().id, "__col_widths", self.col_widths_auto.items);
+        } else {
+            dvui.dataSetSlice(null, self.data().id, "__col_widths", self.col_widths);
+        }
     }
 
     if (self.auto_size == null or self.auto_size.? == .cols) {

@@ -221,6 +221,20 @@ pub fn RectType(comptime units: dvui.enums.Units) type {
             return !dvui.clipGet().intersect(self).empty();
         }
 
+        /// Snap a physical rect to whole pixels: layout positions are
+        /// fractional, and a 1px border drawn on a fractional edge covers two
+        /// rows at partial alpha, which reads as a lopsided, blurry box next
+        /// to the crisp edges on the other axis.
+        pub fn snapToPixels(r: Rect.Physical) Rect.Physical {
+            if (!dvui.snapToPixels()) return r;
+            return .{
+                .x = @round(r.x),
+                .y = @round(r.y),
+                .w = @max(0, @round(r.w)),
+                .h = @max(0, @round(r.h)),
+            };
+        }
+
         /// Stroke (outline) a rounded rect.
         ///
         /// radius values:
@@ -237,7 +251,7 @@ pub fn RectType(comptime units: dvui.enums.Units) type {
             path.addRect(self, corners);
             var options = opts;
             options.closed = true;
-            path.build().stroke(options);
+            dvui.Path.stroke(&.{path.build()}, options);
         }
 
         /// Fill a rounded rect.
@@ -255,13 +269,6 @@ pub fn RectType(comptime units: dvui.enums.Units) type {
 
             path.addRect(self, corners);
             path.build().fillConvex(opts);
-        }
-
-        /// True if self would be modified when clipped by r.
-        pub fn clippedBy(self: *const Rect.Physical, r: Rect.Physical) bool {
-            return self.x < r.x or self.y < r.y or
-                (self.x + self.w > r.x + r.w) or
-                (self.y + self.h > r.y + r.h);
         }
 
         /// Only valid between `dvui.Window.begin`and `dvui.Window.end`.

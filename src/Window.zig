@@ -118,6 +118,8 @@ texture_cache: dvui.Texture.Cache = .{},
 /// Uses `gpa` allocator
 icon_mesh_cache: dvui.render_tvg.MeshCache = .{},
 /// Uses `gpa` allocator
+path_mesh_cache: dvui.Path.MeshCache = .{},
+/// Uses `gpa` allocator
 dialogs: dvui.Dialogs = .{},
 /// Uses `gpa` allocator
 ///
@@ -128,7 +130,7 @@ toasts: dvui.Dialogs = .{},
 keybinds: std.StringHashMapUnmanaged(dvui.enums.Keybind) = .empty,
 
 /// Uses `gpa` allocator
-child_os_wins: dvui.TrackingAutoHashMap(dvui.Id, dvui.OsWindowWidget.ChildOsWindow, .get_and_put, void) = .empty,
+child_os_wins: dvui.OsWindowWidget.ChildTrackMap = .empty,
 /// set to false by `dvui.OsWindow` to spot child windows.
 ///  Noticably allow `dvui.debug` to know when we reach the "last" `dvui.end()`
 is_primary: bool = true,
@@ -494,6 +496,7 @@ pub fn deinit(self: *Self) void {
 
     self.texture_cache.deinit(self.gpa, self.backend);
     self.icon_mesh_cache.deinit(self.gpa);
+    self.path_mesh_cache.deinit(self.gpa);
     self.fonts.deinit(self.gpa, self.backend);
 
     if (self.is_primary)
@@ -899,6 +902,12 @@ pub const AddEventPointerOptions = struct {
 /// for a frame either before begin() or just after begin() and before
 /// calling normal dvui widgets.  end() clears the event list.
 pub fn addEventPointer(self: *Self, opts: AddEventPointerOptions) std.mem.Allocator.Error!bool {
+
+    // do this before debug check so a debug touch will set mouse_pt
+    if (opts.xynorm) |xyn| {
+        self.mouse_pt = (Point{ .x = xyn.x * self.data().rect.w, .y = xyn.y * self.data().rect.h }).scale(self.natural_scale, Point.Physical);
+    }
+
     if (dvui.debug.target == .mouse_until_click and opts.action == .press and opts.button.pointer()) {
         // a left click or touch will stop the debug stuff from following
         // the mouse, but need to stop it at the end of the frame when
@@ -915,10 +924,6 @@ pub fn addEventPointer(self: *Self, opts: AddEventPointerOptions) std.mem.Alloca
         } else if (opts.action == .release) {
             dvui.debug.touch_simulate_down = false;
         }
-    }
-
-    if (opts.xynorm) |xyn| {
-        self.mouse_pt = (Point{ .x = xyn.x * self.data().rect.w, .y = xyn.y * self.data().rect.h }).scale(self.natural_scale, Point.Physical);
     }
 
     if (bb.pointer()) self.pointer_last = bb;
@@ -1328,6 +1333,7 @@ pub fn waitTime(self: *Self, end_micros: ?u32) u32 {
 
     // Now that we have the waitTime result for this windows, collect the child's ones
     // and return the smallest to ensure the window in most pressing need gets satisfaction
+    // * happens after end(), so child windows we didn't see are already gone
     var child_win_it = self.child_os_wins.iterator();
     while (child_win_it.next()) |remaining_win| {
         const w = remaining_win.value_ptr.dvui_win;
@@ -1366,8 +1372,10 @@ pub fn begin(
         self.frame_time_ns = time_ns;
     }
 
+    self.secs_since_last_frame = @as(f32, @floatFromInt(micros_since_last)) / 1_000_000;
+
     if (dvui.debug.logRefresh(null) or dvui.debug.logEvents(null)) {
-        log.debug("Window.begin frame_time_ns {d}", .{self.frame_time_ns});
+        log.debug("Window.begin frame_time_ns {d} secs {d}", .{ self.frame_time_ns, self.secs_since_last_frame });
     }
 
     self.previous_window = dvui.current_window;
@@ -1395,7 +1403,7 @@ pub fn begin(
     self.data_store.reset(self.gpa);
     self.texture_cache.reset(self.backend);
     self.icon_mesh_cache.reset();
-    self.child_os_wins.reset();
+    self.path_mesh_cache.reset(self.gpa);
     self.fonts.reset(self.gpa, self.backend);
 
     for (self.frame_times, 0..) |_, i| {
@@ -1445,7 +1453,6 @@ pub fn begin(
     _ = self.subwindows.setCurrent(self.data().id, .cast(self.data().rect));
 
     self.extra_frames_needed -|= 1;
-    self.secs_since_last_frame = @as(f32, @floatFromInt(micros_since_last)) / 1_000_000;
 
     {
         // update animations and remove dead ones
@@ -1549,6 +1556,7 @@ pub fn textInputRequested(self: *const Self) ?Rect.Natural {
 pub fn addRenderCommand(self: *Self, cmd: dvui.RenderCommand.Command, after: bool) void {
     var sw = self.subwindows.current() orelse &self.subwindows.stack.items[0];
     const render_cmd: dvui.RenderCommand = .{
+        .target = self.render_target.texture,
         .clip = self.clipRect,
         .alpha = self.alpha,
         .snap = self.snap_to_pixels,
@@ -1566,7 +1574,7 @@ pub fn addRenderCommand(self: *Self, cmd: dvui.RenderCommand.Command, after: boo
     }
 }
 
-pub fn renderCommands(self: *Self, queue: []const dvui.RenderCommand) !void {
+pub fn renderCommands(self: *Self, queue: []const dvui.RenderCommand, target: ?dvui.Texture.Target) !void {
     const old_snap = self.snap_to_pixels;
     defer self.snap_to_pixels = old_snap;
 
@@ -1584,6 +1592,10 @@ pub fn renderCommands(self: *Self, queue: []const dvui.RenderCommand) !void {
     defer self.render_target.rendering = old_rendering;
 
     for (queue) |*drc| {
+        if (drc.target == null and target != null) continue;
+        if (drc.target != null and target == null) continue;
+        if (drc.target != null and target != null and drc.target.?.ptr != target.?.ptr) continue;
+
         self.snap_to_pixels = drc.snap;
         self.kerning = drc.kerning;
         self.clipRect = drc.clip;
@@ -1612,7 +1624,7 @@ pub fn renderCommands(self: *Self, queue: []const dvui.RenderCommand) !void {
             .pathStroke => |ps| {
                 var options = ps.opts;
                 options.color = options.color.opacity(self.alpha);
-                var triangles = try ps.path.strokeTriangles(self.lifo(), options);
+                var triangles = try dvui.Path.strokeTriangles(self.lifo(), ps.paths, options);
                 defer triangles.deinit(self.lifo());
                 try dvui.renderTriangles(triangles, triangles.texture);
             },
@@ -1649,14 +1661,12 @@ pub fn timerRemove(self: *Self, id: Id) void {
 pub fn toastsShow(self: *Self, subwindow_id: ?Id, rect: Rect.Natural) void {
     var it = self.toasts.iterator(subwindow_id);
     it.i = self.toasts.indexOfSubwindow(subwindow_id) orelse return;
-    var toast_win: dvui.FloatingWindowWidget = undefined;
-    toast_win.init(@src(), .{ .stay_above_parent_window = subwindow_id != null, .resize = .none }, .{ .role = .status, .background = false, .border = .{}, .label = .{ .label_widget = .next } });
-    toast_win.dragAreaSet(.{}); // prevent dragging position
-    defer toast_win.deinit();
 
-    toast_win.data().rectSet(dvui.placeIn(.cast(rect), toast_win.data().rect.size(), .none, .{ .x = 0.5, .y = 0.7 }));
-    toast_win.drawBackground();
-    toast_win.autoSize(); // affects next frame, always need as toasts can come and go
+    const rect_phys = self.rectScale().rectToPhysical(.cast(rect));
+    const midPoint: dvui.Point.Physical = .{ .x = rect_phys.x + 0.5 * rect_phys.w, .y = rect_phys.y + 0.7 * rect_phys.h };
+    var toast_win: dvui.FloatingWidget = undefined;
+    toast_win.init(@src(), .{ .stay_above_parent = subwindow_id != null, .from = midPoint }, .{ .role = .status, .background = false, .border = .{}, .label = .{ .label_widget = .next } });
+    defer toast_win.deinit();
 
     var vbox = dvui.box(@src(), .{}, .{});
     defer vbox.deinit();
@@ -1704,13 +1714,13 @@ pub fn endRendering(self: *Self, opts: endOptions) void {
         dvui.debug.show();
 
     for (self.subwindows.stack.items) |*sw| {
-        self.renderCommands(sw.render_cmds.items) catch |err| {
+        self.renderCommands(sw.render_cmds.items, self.render_target.texture) catch |err| {
             dvui.logError(@src(), err, "Failed to render commands for subwindow {x}", .{sw.id});
         };
         // Set to empty because it's allocated on the arena and will be freed there
         sw.render_cmds = .empty;
 
-        self.renderCommands(sw.render_cmds_after.items) catch |err| {
+        self.renderCommands(sw.render_cmds_after.items, self.render_target.texture) catch |err| {
             dvui.logError(@src(), err, "Failed to render commands after for subwindow {x}", .{sw.id});
         };
         // Set to empty because it's allocated on the arena and will be freed there

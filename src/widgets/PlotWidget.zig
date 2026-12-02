@@ -351,7 +351,7 @@ pub const Line = struct {
     }
 
     pub fn stroke(self: *Line, thick: f32, color: dvui.Color) void {
-        self.path.build().stroke(.{ .thickness = thick * self.plot.data_rs.s, .color = .{ .color = color } });
+        dvui.Path.stroke(&.{self.path.build()}, .{ .thickness = thick * self.plot.data_rs.s, .color = .{ .color = color }, .endcap_style = .round });
     }
 
     pub fn deinit(self: *Line) void {
@@ -540,6 +540,14 @@ pub fn init(self: *PlotWidget, src: std.builtin.SourceLocation, init_opts: InitO
     const tick_line_len = 5;
     const subtick_line_len = 3;
 
+    // One stroke per color, a stroke per line costs a mesh cache entry each.
+    const arena = dvui.currentWindow().arena();
+    var y_gridlines: LineBatch = .init(arena, yticks.values.len);
+    var y_subtick_gridlines: LineBatch = .init(arena, yticks.subticks.len);
+    var x_gridlines: LineBatch = .init(arena, xticks.values.len);
+    var x_subtick_gridlines: LineBatch = .init(arena, xticks.subticks.len);
+    var ticklines: LineBatch = .init(arena, 2 * (yticks.values.len + yticks.subticks.len + xticks.values.len + xticks.subticks.len));
+
     // y axis ticks
     if (self.y_axis.name) |_| {
         for (yticks.values) |ytick| {
@@ -554,8 +562,8 @@ pub fn init(self: *PlotWidget, src: std.builtin.SourceLocation, init_opts: InitO
                 tick_p,
                 tick_line_len,
                 self.y_axis.ticks.side,
-                bc,
-                self.y_axis.gridline_color,
+                &ticklines,
+                &y_gridlines,
             );
 
             var tick_label_p = tick_p;
@@ -581,8 +589,8 @@ pub fn init(self: *PlotWidget, src: std.builtin.SourceLocation, init_opts: InitO
                 tick_p,
                 subtick_line_len,
                 self.y_axis.ticks.side,
-                bc,
-                self.y_axis.subtick_gridline_color,
+                &ticklines,
+                &y_subtick_gridlines,
             );
         }
     }
@@ -601,8 +609,8 @@ pub fn init(self: *PlotWidget, src: std.builtin.SourceLocation, init_opts: InitO
                 tick_p,
                 tick_line_len,
                 self.x_axis.ticks.side,
-                bc,
-                self.x_axis.gridline_color,
+                &ticklines,
+                &x_gridlines,
             );
 
             var tick_label_p = tick_p;
@@ -628,11 +636,17 @@ pub fn init(self: *PlotWidget, src: std.builtin.SourceLocation, init_opts: InitO
                 tick_p,
                 subtick_line_len,
                 self.x_axis.ticks.side,
-                bc,
-                self.x_axis.subtick_gridline_color,
+                &ticklines,
+                &x_subtick_gridlines,
             );
         }
     }
+
+    if (self.y_axis.gridline_color) |color| y_gridlines.stroke(color);
+    if (self.y_axis.subtick_gridline_color) |color| y_subtick_gridlines.stroke(color);
+    if (self.x_axis.gridline_color) |color| x_gridlines.stroke(color);
+    if (self.x_axis.subtick_gridline_color) |color| x_subtick_gridlines.stroke(color);
+    ticklines.stroke(bc);
 
     if (bt > 0) {
         self.data_rs.r.stroke(.{}, .{ .thickness = bt * self.data_rs.s, .color = .{ .color = bc } });
@@ -647,8 +661,8 @@ fn drawTickline(
     tick_p: dvui.Point.Physical,
     tick_line_len: f32,
     side: PlotWidget.Axis.TicklinesSide,
-    tick_line_color: dvui.Color,
-    gridline_color: ?dvui.Color,
+    ticklines: *LineBatch,
+    gridlines: *LineBatch,
 ) void {
     if (tick_p.x < self.data_rs.r.x or tick_p.x > self.data_rs.r.x + self.data_rs.r.w) return;
     if (tick_p.y < self.data_rs.r.y or tick_p.y > self.data_rs.r.y + self.data_rs.r.h) return;
@@ -698,53 +712,53 @@ fn drawTickline(
         },
     };
 
-    if (gridline_color) |col| {
-        dvui.Path.stroke(.{
-            .points = &.{ gridline_start, gridline_end },
-        }, .{
-            .color = .{ .color = col },
-            .thickness = 1,
-        });
-    }
-
-    const left_or_top_pts: []const dvui.Point.Physical = &.{ line_start, line_end };
+    gridlines.add(gridline_start, gridline_end);
 
     const off = switch (dir) {
         .horizontal => dvui.Point.Physical{ .x = 0, .y = -(self.data_rs.r.h - tick_line_len) },
         .vertical => dvui.Point.Physical{ .x = self.data_rs.r.w - tick_line_len, .y = 0 },
     };
 
-    const right_or_bottom_pts: []const dvui.Point.Physical = &.{
-        left_or_top_pts[0].plus(off),
-        left_or_top_pts[1].plus(off),
-    };
-
     switch (side) {
         .none => {},
-        .left_or_top => {
-            dvui.Path.stroke(.{ .points = left_or_top_pts }, .{
-                .color = .{ .color = tick_line_color },
-                .thickness = 1,
-            });
-        },
-        .right_or_bottom => {
-            dvui.Path.stroke(.{ .points = right_or_bottom_pts }, .{
-                .color = .{ .color = tick_line_color },
-                .thickness = 1,
-            });
-        },
+        .left_or_top => ticklines.add(line_start, line_end),
+        .right_or_bottom => ticklines.add(line_start.plus(off), line_end.plus(off)),
         .both => {
-            dvui.Path.stroke(.{ .points = left_or_top_pts }, .{
-                .color = .{ .color = tick_line_color },
-                .thickness = 1,
-            });
-            dvui.Path.stroke(.{ .points = right_or_bottom_pts }, .{
-                .color = .{ .color = tick_line_color },
-                .thickness = 1,
-            });
+            ticklines.add(line_start, line_end);
+            ticklines.add(line_start.plus(off), line_end.plus(off));
         },
     }
 }
+
+const LineBatch = struct {
+    paths: []dvui.Path,
+    segments: []dvui.Path.Segment,
+    len: usize = 0,
+
+    fn init(arena: std.mem.Allocator, capacity: usize) LineBatch {
+        const paths = arena.alloc(dvui.Path, capacity) catch |err| {
+            dvui.logError(@src(), err, "plot lines skipped", .{});
+            return .{ .paths = &.{}, .segments = &.{} };
+        };
+        const segments = arena.alloc(dvui.Path.Segment, capacity) catch |err| {
+            dvui.logError(@src(), err, "plot lines skipped", .{});
+            return .{ .paths = &.{}, .segments = &.{} };
+        };
+        return .{ .paths = paths, .segments = segments };
+    }
+
+    fn add(batch: *LineBatch, start: dvui.Point.Physical, end: dvui.Point.Physical) void {
+        if (batch.paths.len == 0) return;
+        std.debug.assert(batch.len < batch.paths.len);
+        batch.segments[batch.len] = .{ .line = .{ end.x, end.y } };
+        batch.paths[batch.len] = .{ .start = start, .segments = batch.segments[batch.len..][0..1] };
+        batch.len += 1;
+    }
+
+    fn stroke(batch: *const LineBatch, color: dvui.Color) void {
+        dvui.Path.stroke(batch.paths[0..batch.len], .{ .color = .{ .color = color }, .thickness = 1 });
+    }
+};
 
 pub fn line(self: *PlotWidget) Line {
     // NOTE: Should not allocate Line as a stack widget. Line doesn't call `dvui.widgetFree`
@@ -772,15 +786,15 @@ pub fn bar(self: *PlotWidget, opts: BarOptions) void {
     const sp1 = self.dataToScreen(dp1);
     const sp2 = self.dataToScreen(dp2);
 
+    const smin: dvui.Point.Physical = .{ .x = @min(sp1.x, sp2.x), .y = @min(sp1.y, sp2.y) };
+    const smax: dvui.Point.Physical = .{ .x = @max(sp1.x, sp2.x), .y = @max(sp1.y, sp2.y) };
+    const srect = dvui.Rect.Physical{
+        .x = smin.x,
+        .y = smin.y,
+        .w = smax.x - smin.x,
+        .h = smax.y - smin.y,
+    };
     if (self.mouse_point) |mp| {
-        const smin: dvui.Point.Physical = .{ .x = @min(sp1.x, sp2.x), .y = @min(sp1.y, sp2.y) };
-        const smax: dvui.Point.Physical = .{ .x = @max(sp1.x, sp2.x), .y = @max(sp1.y, sp2.y) };
-        const srect = dvui.Rect.Physical{
-            .x = smin.x,
-            .y = smin.y,
-            .w = smax.x - smin.x,
-            .h = smax.y - smin.y,
-        };
         if (srect.contains(mp)) {
             self.hover_data = .{ .bar = .{
                 .x = opts.x,
@@ -791,17 +805,7 @@ pub fn bar(self: *PlotWidget, opts: BarOptions) void {
         }
     }
 
-    dvui.Path.fillConvex(
-        .{
-            .points = &.{
-                sp1,
-                .{ .x = sp2.x, .y = sp1.y },
-                sp2,
-                .{ .x = sp1.x, .y = sp2.y },
-            },
-        },
-        .{ .color = .{ .color = opts.color orelse dvui.themeGet().focus } },
-    );
+    srect.fill(.{}, .{ .color = .{ .color = opts.color orelse dvui.themeGet().focus } });
 }
 
 pub fn deinit(self: *PlotWidget) void {

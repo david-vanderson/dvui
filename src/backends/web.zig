@@ -42,6 +42,8 @@ const EventTemp = struct {
 };
 
 pub const wasm = if (!builtin.is_test) struct {
+    pub extern "dvui" fn wasm_url() [*:0]u8;
+    pub extern "dvui" fn wasm_title(ptr: [*]const u8, len: usize) void;
     pub extern "dvui" fn wasm_about_webgl2() u8;
 
     pub extern "dvui" fn wasm_panic(ptr: [*]const u8, len: usize) void;
@@ -76,6 +78,7 @@ pub const wasm = if (!builtin.is_test) struct {
     pub extern "dvui" fn wasm_prefers_reduced_motion() u8;
     pub extern "dvui" fn wasm_download_data(name_ptr: [*]const u8, name_len: usize, data_ptr: [*]const u8, data_len: usize) void;
     pub extern "dvui" fn wasm_clipboardTextSet(ptr: [*]const u8, len: usize) void;
+    pub extern "dvui" fn wasm_clipboardPasteRequest() void;
 
     // NOTE: bool in extern becomes 0 and 1 in js, which is falsy and truthy respectively
     pub extern "dvui" fn wasm_open_file_picker(id: u64, accept_ptr: [*]const u8, accept_len: usize, multiple: bool) void;
@@ -84,8 +87,24 @@ pub const wasm = if (!builtin.is_test) struct {
     pub extern "dvui" fn wasm_get_file_size(id: u64, file_index: usize) isize;
     pub extern "dvui" fn wasm_read_file_data(id: u64, file_index: usize, data: [*]u8) void;
 
+    pub extern "dvui" fn wasm_fetch(id: u64, url_ptr: [*]const u8, url_len: usize, body_ptr: [*]const u8, body_len: usize) void;
+    /// Returns:
+    /// * 0 if no fetch for id is available
+    /// * < 0 if a fetch is in flight but not complete
+    /// * > 0 if a fetch is complete, value is http status code
+    /// * will only return > 0 for a single frame per fetch
+    pub extern "dvui" fn wasm_fetch_status(id: u64) i32;
+    pub extern "dvui" fn wasm_fetch_body_size(id: u64) u32;
+    pub extern "dvui" fn wasm_fetch_body(id: u64, body_ptr: [*]u8) void;
+
     pub extern "dvui" fn wasm_add_noto_font() void;
 } else struct { // Mock api for testing that this backend is semantically correct, cannot test behaviour
+    pub fn wasm_url() [*:0]u8 {
+        return undefined;
+    }
+    pub fn wasm_title(_: [*]const u8, _: usize) void {
+        return undefined;
+    }
     pub fn wasm_about_webgl2() u8 {
         return undefined;
     }
@@ -148,6 +167,7 @@ pub const wasm = if (!builtin.is_test) struct {
     }
     pub fn wasm_download_data(_: [*]const u8, _: usize, _: [*]const u8, _: usize) void {}
     pub fn wasm_clipboardTextSet(_: [*]const u8, _: usize) void {}
+    pub fn wasm_clipboardPasteRequest() void {}
 
     pub fn wasm_open_file_picker(_: u64, _: [*]const u8, _: usize, _: bool) void {}
     pub fn wasm_get_number_of_files_available(_: u64) usize {
@@ -816,23 +836,12 @@ pub fn textInputRect(_: *WebBackend, rect: ?dvui.Rect.Natural) void {
     }
 }
 
-pub fn clipboardText(_: *WebBackend) ![]const u8 {
-    // Current strategy is to return nothing:
-    // - let the browser continue with the paste operation
-    // - puts the text into the hidden_input
-    // - fires the "beforeinput" event
-    // - we see as normal text input
-    //
-    // Problem is that we can't initiate a paste, so our touch popup menu paste
-    // will do nothing.  I think this could be fixed in the future once
-    // browsers are all implementing the navigator.Clipboard.readText()
-    // function.
-    return "";
+pub fn clipboardPasteRequest(_: *WebBackend) !void {
+    wasm.wasm_clipboardPasteRequest();
 }
 
 pub fn clipboardTextSet(_: *WebBackend, text: []const u8) !void {
     wasm.wasm_clipboardTextSet(text.ptr, text.len);
-    return;
 }
 
 pub fn openURL(self: *WebBackend, url: []const u8, new_window: bool) !void {
@@ -856,6 +865,10 @@ pub fn prefersReducedMotion(_: *WebBackend) bool {
 
 pub fn downloadData(name: []const u8, data: []const u8) !void {
     wasm.wasm_download_data(name.ptr, name.len, data.ptr, data.len);
+}
+
+pub fn title(_: *WebBackend, _: *dvui.Window, new_title: []const u8) void {
+    wasm.wasm_title(new_title.ptr, new_title.len);
 }
 
 /// This can be used to request a new frame directly.

@@ -35,12 +35,11 @@ const Io = std.Io;
 /// const Backend = @import("backend");
 /// ```
 pub const backend = @import("backend");
-pub const useTvg = @import("build_options").tvg;
 pub const render_backend = @import("render_backend");
 const tvg = @import("svg2tvg");
 
 pub const math = std.math;
-pub const fnv = std.hash.Fnv1a_64;
+pub const Hasher = std.hash.Wyhash;
 
 pub const App = @import("App.zig");
 pub const Backend = @import("Backend.zig");
@@ -289,10 +288,10 @@ pub fn dragEnd(b: dvui.enums.Button) void {
 
 pub const render = @import("render.zig");
 pub const render_tvg = @import("render_tvg.zig");
-pub const earcut = @import("earcut.zig");
 pub const RenderCommand = render.RenderCommand;
 pub const RenderTarget = render.Target;
 pub const renderTarget = render.Target.setAsCurrent;
+pub const renderTargetReset = render.Target.reset;
 pub const renderTriangles = render.renderTriangles;
 pub const renderTextOptions = render.TextOptions;
 pub const renderText = render.renderText;
@@ -380,10 +379,7 @@ pub const Id = enum(u64) {
     /// is how new widgets get their id, and can be used to make a unique id without
     /// making a widget.
     pub fn extendId(start: ?Id, src: std.builtin.SourceLocation, id_extra: usize) Id {
-        var hash = fnv.init();
-        if (start) |s| {
-            hash.value = s.asU64();
-        }
+        var hash = Hasher.init(if (start) |s| s.asU64() else 0);
         hash.update(std.mem.asBytes(&src.module.ptr));
         hash.update(std.mem.asBytes(&src.file.ptr));
         hash.update(std.mem.asBytes(&src.line));
@@ -395,8 +391,7 @@ pub const Id = enum(u64) {
     /// Make a new id by combining id with a name, commonly a string key like `"value"`.
     /// This is how dvui tracks things in `dataGet`/`dataSet`, `animation`, and `timer`.
     pub fn update(id: Id, name: []const u8) Id {
-        var h = fnv.init();
-        h.value = id.asU64();
+        var h = Hasher.init(id.asU64());
         h.update(name);
         return @fromBackingInt(@intCast(h.final()));
     }
@@ -625,9 +620,6 @@ pub fn fontCacheGet(font: Font) std.mem.Allocator.Error!*Font.Cache.Entry {
 ///
 /// Only valid between `Window.begin`and `Window.end`.
 pub fn svgToTvg(allocator: std.mem.Allocator, svg_bytes: []const u8) (std.mem.Allocator.Error || TvgError)![]const u8 {
-    if (comptime !useTvg) {
-        comptime unreachable;
-    }
     return tvg.tvg_from_svg(allocator, svg_bytes, .{}) catch |err| switch (err) {
         error.OutOfMemory => |e| return e,
         else => {
@@ -641,10 +633,6 @@ pub fn svgToTvg(allocator: std.mem.Allocator, svg_bytes: []const u8) (std.mem.Al
 ///
 /// Only valid between `Window.begin`and `Window.end`.
 pub fn iconWidth(name: []const u8, tvg_bytes: []const u8, height: f32) TvgError!f32 {
-    if (comptime !useTvg) {
-        return (Options{}).fontGet().withSize(height / 2).textSize(name).w;
-    }
-
     if (height == 0) return 0.0;
     var stream: std.Io.Reader = .fixed(tvg_bytes);
     var parser = tvg.tvg.parse(currentWindow().arena(), &stream) catch |err| {
@@ -1102,14 +1090,13 @@ pub fn refresh(win: ?*Window, src: std.builtin.SourceLocation, id: ?Id) void {
     }
 }
 
-/// Get the textual content of the system clipboard.  Caller must copy.
+/// Request clipboard contents be delivered as a text event in a later frame.
 ///
 /// Only valid between `Window.begin`and `Window.end`.
-pub fn clipboardText() []const u8 {
+pub fn clipboardPasteRequest() void {
     const cw = currentWindow();
-    return cw.backend.clipboardText() catch |err| blk: {
-        logError(@src(), err, "Could not get clipboard text", .{});
-        break :blk "";
+    cw.backend.clipboardPasteRequest() catch |err| {
+        logError(@src(), err, "clipboardPasteRequest failed", .{});
     };
 }
 
@@ -2080,7 +2067,7 @@ pub fn stateFade(id: Id, key: []const u8, on: bool, secs: f32) f32 {
 ///
 /// Only valid between `Window.begin` and `Window.end`.
 pub fn hoverFade(id: Id, hovered: bool) f32 {
-    return stateFade(id, "__hover_fade", hovered, hover_fade_secs);
+    return stateFade(id, "_hover_fade", hovered, hover_fade_secs);
 }
 
 /// Add a timer for id that will be `timerDone` on the first frame after micros
@@ -2477,7 +2464,7 @@ fn tabIndexDirScore(unit: Point.Physical, start: Point.Physical, edge: Point.Phy
     if (unit.x * p.x + unit.y * p.y <= 0) return;
 
     p = r.center();
-    //Path.stroke(.{ .points = &.{p} }, .{ .thickness = 5.0, .color = .green, .after = true });
+    //Path.stroke(.{ .start = p }, .{ .thickness = 10.0, .color = .green, .endcap_style = .round, .after = true });
     p = p.diff(start);
 
     const dot = unit.x * p.x + unit.y * p.y;
@@ -2547,7 +2534,7 @@ pub fn tabIndexDirectionEx(angle: f32, event_num: ?u16, tabidxs: []dvui.TabIndex
                     start.x = std.math.clamp(start.x, r.x, r.x + r.w);
                     start.y = std.math.clamp(start.y, r.y, r.y + r.h);
 
-                    //Path.stroke(.{ .points = &.{start} }, .{ .thickness = 5.0, .color = .red });
+                    //Path.stroke(.{ .start = start }, .{ .thickness = 10.0, .color = .red, .endcap_style = .round });
                 }
             }
         }
@@ -2733,18 +2720,165 @@ pub fn floatingWindow(src: std.builtin.SourceLocation, floating_opts: FloatingWi
 
 /// Spawn a new OS Window and subsequent widgets will be drawn on it.
 ///
-/// If the backend doesn't support multiple OS windows, it will fallback
-/// to a `dvui.floatingWindow`.
+/// If the backend doesn't support multiple OS windows (or fails to spawn one),
+/// it will fallback to a `dvui.floatingWindow`.
 ///
 /// Only valid between `Window.begin` and `Window.end`.
-pub fn osWindow(src: std.builtin.SourceLocation, os_win_opts: OsWindowWidget.InitOptions, dvui_win_opts: Window.InitOptions) OsWindowWidget {
-    if (Backend.support_child_os_wins)
-        if (OsWindowWidget.osWindowImpl(src, os_win_opts, dvui_win_opts)) |widget| {
-            return widget;
-        };
-    // This will be in the same dvui.Window. Should we somehow override dvui_win_opts ?
-    return OsWindowWidget.osWindowFallback(src, os_win_opts);
+pub fn osWindow(src: std.builtin.SourceLocation, os_win_opts: OsWindowWidget.InitOptions, dvui_win_opts: Window.InitOptions) !OsWindowWidget {
+    return OsWindowWidget.init(src, os_win_opts, dvui_win_opts);
 }
+
+pub const PopWindow = struct {
+    pub const InitOptions = struct {
+        /// Tracks whether the win is "popped" (os window) or not.
+        ///
+        /// If not set, dvui will handle it internally, but we can't remember the position
+        /// chosen by the user if the widget is closed.
+        ///
+        /// Both gives user the feeback of current state and allow to externally control it.
+        pop_flag: ?*bool = null,
+
+        /// Both control if the window is open, and feedback if the window is closed
+        /// via dedicated button or shortcut.
+        /// If left to null, float has no close button and the os one cannot be closed
+        /// via the desktop manager.
+        open_flag: ?*bool = null,
+        // TODO : reflect on this, how it interacts with persist_window_geometry
+        /// Used to persist the position/size of the floating window across when
+        /// it's not being run or in pop state. Also defines initial position.
+        rect_or_size: ?*Rect = null,
+
+        /// Title of the window.
+        title: ?[:0]const u8 = null,
+
+        /// Displayed on the window header.
+        right_str: ?[]const u8 = null,
+    };
+
+    inner: union(enum) { os: OsWindowWidget, float: *FloatingWindowWidget },
+    layout: BoxWidget,
+
+    pub fn init(self: *PopWindow, src: std.builtin.SourceLocation, init_opts: InitOptions, opts: Options) void {
+        self.* = .{
+            .inner = undefined,
+            .layout = undefined,
+        };
+        const uniqueId = dvui.parentGet().extendId(src, opts.idExtra());
+        const popf = if (init_opts.pop_flag) |pf| pf else dataGetPtrDefault(null, uniqueId, "_pop_flag", bool, false);
+        var ok: bool = false;
+        if (popf.*) {
+            const osWin = osWindow(src, .{ .title = blk: {
+                if (init_opts.right_str) |rs| {
+                    break :blk std.fmt.allocPrintSentinel(dvui.currentWindow().arena(), "{s} - {s}", .{ init_opts.title orelse "", rs }, 0) catch "OOM";
+                } else {
+                    break :blk init_opts.title;
+                }
+            } }, .{
+                .open_flag = init_opts.open_flag,
+                .id_extra = opts.idExtra(),
+            }) catch blk: {
+                break :blk null;
+            };
+
+            if (osWin) |osw| {
+                self.inner = .{ .os = osw };
+                ok = true;
+            }
+
+            var defaults = dvui.FloatingWindowWidget.defaults;
+            defaults.name = "OsWindow";
+            defaults.margin = null;
+            defaults.border = null;
+            defaults.corners = .{
+                .tl = .square,
+                .tr = .square,
+                .br = .default,
+                .bl = .default,
+            };
+
+            // match FloatingWindowWidget layout
+            self.layout.init(@src(), .{}, defaults.override(opts).override(.{ .rect = .cast(dvui.windowRect()) }));
+            self.layout.drawBackground();
+
+            if (init_opts.pop_flag) |pf| {
+                // make sure this draws on top of everything else
+                var ftb: dvui.RenderFrontToBack = undefined;
+                ftb.init();
+                defer ftb.deinit();
+
+                var vbox: dvui.BoxWidget = undefined;
+                // start at top right corner
+                vbox.init(@src(), .{}, .{ .rect = .{ .x = self.layout.data().contentRect().w } });
+                defer vbox.deinit();
+
+                if (dvui.minSizeGet(vbox.data().id)) |ms| {
+                    // move left by our min size
+                    var r = vbox.data().rect;
+                    r.x -= ms.w;
+                    vbox.data().rectSet(r);
+                }
+
+                const icon_opts: Options = .{
+                    .corners = .all(1000),
+                    .padding = Rect.all(2),
+                    .margin = Rect.all(2),
+                };
+                if (dvui.buttonIcon(@src(), "pop", entypo.popup, .{}, .{}, icon_opts)) {
+                    pf.* = !pf.*;
+                }
+            }
+        }
+
+        if (!ok) {
+            self.inner = .{ .float = dvui.floatingWindow(src, .{ .open_flag = init_opts.open_flag }, opts) };
+
+            self.inner.float.dragAreaSet(dvui.windowHeader(.{
+                .title = init_opts.title orelse "",
+                .right_str = init_opts.right_str,
+                .open_flag = init_opts.open_flag,
+                .pop_flag = init_opts.pop_flag,
+            }));
+        }
+    }
+
+    pub fn deinit(self: *PopWindow) void {
+        defer if (dvui.widgetIsAllocated(self)) dvui.widgetFree(self);
+        switch (self.inner) {
+            .os => |os| {
+                self.layout.deinit();
+                os.deinit();
+            },
+            .float => |f| f.deinit(),
+        }
+    }
+
+    pub fn data(self: *PopWindow) *dvui.WidgetData {
+        switch (self.inner) {
+            .os => |os| return os.data(),
+            .float => |f| return f.data(),
+        }
+    }
+};
+
+/// Both a floatingWindow and an osWindow, with a button allowing toggle by the user.
+///
+/// See `floatingWindow` and `osWindow` for dedicated options.
+///
+/// If the backend doesn't support multiple os win, always shows as a simple float.
+///
+/// Only valid between `Window.begin` and `Window.end`.
+pub fn popWindow(src: std.builtin.SourceLocation, pop_opts: PopWindow.InitOptions, opts: dvui.Options) *PopWindow {
+    var ret = widgetAlloc(PopWindow);
+    ret.init(src, pop_opts, opts);
+    return ret;
+}
+
+pub const WindowHeaderOptions = struct {
+    title: []const u8,
+    right_str: ?[]const u8 = null,
+    open_flag: ?*bool = null,
+    pop_flag: ?*bool = null,
+};
 
 /// Normal widgets seen at the top of `floatingWindow`.  Includes a close
 /// button, title str, and right_str, depends on dvui.Window.button_order:
@@ -2757,38 +2891,55 @@ pub fn osWindow(src: std.builtin.SourceLocation, os_win_opts: OsWindowWidget.Ini
 /// floating_win.dragAreaSet(dvui.windowHeader("Title", "", show_flag));
 ///
 /// Only valid between `Window.begin`and `Window.end`.
-pub fn windowHeader(str: []const u8, right_str: []const u8, openflag: ?*bool) Rect.Physical {
+pub fn windowHeader(options: WindowHeaderOptions) Rect.Physical {
     var over = dvui.overlay(@src(), .{ .expand = .horizontal, .name = "WindowHeader" });
     const bo = dvui.currentWindow().button_order;
 
     const align_x: f32 = if (bo == .ok_cancel) 0.0 else 0.5;
-    dvui.labelNoFmt(@src(), str, .{ .align_x = align_x }, .{
+    dvui.labelNoFmt(@src(), options.title, .{ .align_x = align_x }, .{
         .expand = .horizontal,
         .font = .theme(.heading),
         .padding = .{ .x = 6, .y = 6, .w = 6, .h = 4 },
         .label = .{ .for_id = dvui.subwindowCurrentId() },
     });
 
-    var hbox: ?*BoxWidget = null;
-    if (bo == .ok_cancel) hbox = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1.0 });
+    const hbox = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .both });
 
-    if (openflag) |of| {
-        const opts: Options = .{ .font = .theme(.heading), .corners = .all(1000), .padding = Rect.all(2), .margin = Rect.all(2), .gravity_y = 0.5, .expand = .ratio, .gravity_x = if (bo == .ok_cancel) 1.0 else 0.0 };
-        if (dvui.buttonIcon(
-            @src(),
-            "close",
-            entypo.cross,
-            .{},
-            .{},
-            opts,
-        )) {
+    if (options.open_flag) |of| {
+        const opts: Options = .{
+            .corners = .all(1000),
+            .padding = Rect.all(2),
+            .margin = Rect.all(2),
+            .gravity_y = 0.5,
+            .expand = .ratio,
+            .gravity_x = if (bo == .ok_cancel) 1.0 else 0.0,
+        };
+        if (dvui.buttonIcon(@src(), "close", entypo.cross, .{}, .{}, opts)) {
             of.* = false;
         }
     }
 
-    dvui.labelNoFmt(@src(), right_str, .{}, .{ .gravity_x = if (bo == .ok_cancel) 0.0 else 1.0 });
+    if (Backend.support_child_os_wins) {
+        if (options.pop_flag) |pf| {
+            const opts: Options = .{
+                .corners = .all(1000),
+                .padding = Rect.all(2),
+                .margin = Rect.all(2),
+                .gravity_y = 0.5,
+                .expand = .ratio,
+                .gravity_x = 1.0,
+            };
+            if (dvui.buttonIcon(@src(), "pop", entypo.popup, .{}, .{}, opts)) {
+                pf.* = !pf.*;
+            }
+        }
+    }
 
-    if (hbox) |hb| hb.deinit();
+    if (options.right_str) |rs| {
+        dvui.labelNoFmt(@src(), rs, .{}, .{ .gravity_x = 1.0 });
+    }
+
+    hbox.deinit();
 
     const evts = events();
     for (evts) |*e| {
@@ -2963,7 +3114,7 @@ pub fn dialogDisplay(id: Id) !void {
     defer win.deinit();
 
     var header_openflag = true;
-    win.dragAreaSet(dvui.windowHeader(title, "", &header_openflag));
+    win.dragAreaSet(dvui.windowHeader(.{ .title = title, .open_flag = &header_openflag }));
     if (!header_openflag) {
         dvui.dialogRemove(id);
         if (callafter) |ca| {
@@ -3412,8 +3563,10 @@ pub fn suggestion(te: *TextEntryWidget, init_opts: SuggestionInitOptions) *Sugge
 
         dvui.dataSet(null, te.data().id, "_focused_last_frame", focused_now);
     }
-    if (!focused_now) {
-        sug.close();
+    if (sug.willOpen() and !focused_now) {
+        // if we called sug.close() it would focus the opening subwindow, but
+        // we lost focus, assume the user clicked something else
+        sug.menu.submenus_activated = false;
     }
 
     return sug;
@@ -3604,20 +3757,20 @@ pub fn groupBox(src: std.builtin.SourceLocation, label_str: []const u8, opts: Op
         path.addPoint(.{ .x = left_x, .y = r.y }); // left edge of label
 
         const tl = dvui.Point.Physical{ .x = r.x + cr.tl.radius(), .y = r.y + cr.tl.radius() };
-        path.addArc(tl, cr.tl.radius(), std.math.pi * 1.5, std.math.pi, false);
+        path.addArc(tl, cr.tl.radius(), std.math.pi * 1.5, std.math.pi);
 
         const bl = dvui.Point.Physical{ .x = r.x + cr.tl.radius(), .y = r.y + r.h - cr.tl.radius() };
-        path.addArc(bl, cr.tl.radius(), std.math.pi, std.math.pi * 0.5, false);
+        path.addArc(bl, cr.tl.radius(), std.math.pi, std.math.pi * 0.5);
 
         const br = dvui.Point.Physical{ .x = r.x + r.w - cr.tl.radius(), .y = r.y + r.h - cr.tl.radius() };
-        path.addArc(br, cr.tl.radius(), std.math.pi * 0.5, 0, false);
+        path.addArc(br, cr.tl.radius(), std.math.pi * 0.5, 0);
 
         const tr = dvui.Point.Physical{ .x = r.x + r.w - cr.tl.radius(), .y = r.y + cr.tl.radius() };
-        path.addArc(tr, cr.tl.radius(), std.math.pi * 2, std.math.pi * 1.5, false);
+        path.addArc(tr, cr.tl.radius(), std.math.pi * 2, std.math.pi * 1.5);
 
         path.addPoint(.{ .x = right_x, .y = r.y }); // right edge of label
 
-        path.build().stroke(.{ .thickness = options.borderGet().x * rs, .color = .{ .color = dvui.themeGet().border } });
+        dvui.Path.stroke(&.{path.build()}, .{ .thickness = options.borderGet().x * rs, .color = .{ .color = dvui.themeGet().border } });
     }
     return b;
 }
@@ -3907,8 +4060,8 @@ pub fn spinner(src: std.builtin.SourceLocation, opts: Options) void {
     // end begins slow, catching up to start
     const end = full_circle * easing.inSine(t);
 
-    path.addArc(r.center(), @min(r.w, r.h) / 3, start, end, false);
-    path.build().stroke(.{ .thickness = 3.0 * rs.s, .color = .{ .color = options.color(.text).toColor() } });
+    path.addArc(r.center(), @min(r.w, r.h) / 3, start, end);
+    dvui.Path.stroke(&.{path.build()}, .{ .thickness = 3.0 * rs.s, .color = .{ .color = options.color(.text).toColor() } });
 }
 
 pub fn scale(src: std.builtin.SourceLocation, init_opts: ScaleWidget.InitOptions, opts: Options) *ScaleWidget {
@@ -5044,23 +5197,24 @@ pub fn checkbox(src: std.builtin.SourceLocation, target: *bool, label_str: ?[]co
 
 pub fn checkmark(checked: bool, focused: bool, rs: RectScale, pressed: bool, hover_t: f32, opts: Options) void {
     const cornerRad = opts.cornersGet().finalize(opts.theme).scale(rs.s, CornerRect.Physical);
-    rs.r.fill(cornerRad, .{ .color = opts.color(.border), .fade = 1.0 });
+    const outer = rs.r.snapToPixels();
+    outer.fill(cornerRad, .{ .color = opts.color(.border), .fade = 1.0 });
 
     if (focused) {
-        rs.r.stroke(cornerRad, .{ .thickness = 2 * rs.s, .color = .{ .color = dvui.themeGet().focus } });
+        outer.stroke(cornerRad, .{ .thickness = 2 * rs.s, .color = .{ .color = dvui.themeGet().focus } });
     }
 
     var options = opts;
     if (checked) options.style = .highlight;
     const fill = if (pressed) options.color(.fill_press) else options.color(.fill).lerp(options.color(.fill_hover), hover_t);
     if (checked) {
-        rs.r.insetAll(0.5 * rs.s).fill(cornerRad, .{ .color = fill, .fade = 1.0 });
+        outer.insetAll(0.5 * rs.s).fill(cornerRad, .{ .color = fill, .fade = 1.0 });
     } else {
-        rs.r.insetAll(rs.s).fill(cornerRad, .{ .color = fill, .fade = 1.0 });
+        outer.insetAll(rs.s).fill(cornerRad, .{ .color = fill, .fade = 1.0 });
     }
 
     if (checked) {
-        const r = rs.r.insetAll(0.5 * rs.s);
+        const r = outer.insetAll(0.5 * rs.s);
         const pad = @max(1.0, r.w / 6);
 
         var thick = @max(1.0, r.w / 5);
@@ -5070,13 +5224,16 @@ pub fn checkmark(checked: bool, focused: bool, rs: RectScale, pressed: bool, hov
         const y = r.y + pad + (0.25 * thick) + size - (third * 0.5);
 
         thick /= 1.5;
+        // Keeps the look from before Path.stroke centered its fade and capped squares at half the width.
+        const width = thick + 0.5;
+        const cap = width / 2 / std.math.sqrt2;
 
-        const path: Path = .{ .points = &.{
-            .{ .x = x - third, .y = y - third },
-            .{ .x = x, .y = y },
-            .{ .x = x + third * 2, .y = y - third * 2 },
-        } };
-        path.stroke(.{ .thickness = thick, .color = options.color(.text), .endcap_style = .square });
+        var path: Path.Builder = .init(dvui.currentWindow().lifo());
+        defer path.deinit();
+        path.addPoint(.{ .x = x - third - cap, .y = y - third - cap });
+        path.addPoint(.{ .x = x, .y = y });
+        path.addPoint(.{ .x = x + third * 2 + cap, .y = y - third * 2 - cap });
+        dvui.Path.stroke(&.{path.build()}, .{ .thickness = width, .color = options.color(.text), .endcap_style = .square });
     }
 }
 
@@ -5129,7 +5286,7 @@ pub fn radio(src: std.builtin.SourceLocation, active: bool, label_str: ?[]const 
 
 pub fn radioCircle(active: bool, focused: bool, rs: RectScale, pressed: bool, hover_t: f32, opts: Options) void {
     const cornerRad = CornerRect.Physical.round(1000);
-    const r = rs.r;
+    const r = rs.r.snapToPixels();
     r.fill(cornerRad, .{ .color = opts.color(.border), .fade = 1.0 });
 
     if (focused) {
@@ -5148,7 +5305,7 @@ pub fn radioCircle(active: bool, focused: bool, rs: RectScale, pressed: bool, ho
     if (active) {
         const thick = @max(1.0, r.w / 6);
 
-        Path.stroke(.{ .points = &.{r.center()} }, .{ .thickness = thick, .color = options.color(.text) });
+        dvui.Path.stroke(&.{.{ .start = r.center() }}, .{ .thickness = 2 * thick, .color = options.color(.text), .endcap_style = .round });
     }
 }
 
@@ -5685,10 +5842,10 @@ pub const Picture = struct {
         cw.defer_render_cmds_after = self.prev_dr_cmds_after;
 
         // force all deferred rendering now
-        cw.renderCommands(self.render_cmds.items) catch {};
-        cw.renderCommands(self.render_cmds_after.items) catch {};
+        cw.renderCommands(self.render_cmds.items, self.texture) catch {};
+        cw.renderCommands(self.render_cmds_after.items, self.texture) catch {};
 
-        _ = dvui.renderTarget(self.prev_target);
+        dvui.renderTargetReset(self.texture, self.prev_target);
     }
 
     /// Encode texture as png.  Call after `stop` before `deinit`.

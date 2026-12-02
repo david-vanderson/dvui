@@ -42,6 +42,7 @@ cursor_last: dvui.enums.Cursor = .arrow,
 text_input_rect_last: ?dvui.Rect.Natural = null,
 cursor_backing: [cursor_enum_count]?*c.SDL_Cursor = @splat(null),
 cursor_backing_tried: [cursor_enum_count]bool = @splat(false),
+paste_requested: bool = false,
 
 manage_backend_tracking: dvui.Backend.Common.TrackManageBackend = .{},
 
@@ -1044,17 +1045,8 @@ pub fn sleep(self: *SDLBackend, ns: u64) void {
     std.Io.Clock.Duration.sleep(.{ .clock = .awake, .raw = .fromNanoseconds(ns) }, self.io) catch {};
 }
 
-pub fn clipboardText(self: *SDLBackend) ![]const u8 {
-    if (c.SDL_HasClipboardText() == (if (sdl3) false else 0)) return &.{};
-
-    const p = c.SDL_GetClipboardText();
-    defer c.SDL_free(p); // must free even on error
-
-    const str = std.mem.span(p);
-    // Log error, but don't fail the application
-    if (str.len == 0) logErr("SDL_GetClipboardText in clipboardText") catch {};
-
-    return try self.arena.dupe(u8, str);
+pub fn clipboardPasteRequest(self: *SDLBackend) !void {
+    self.paste_requested = true; // handled in begin()
 }
 
 pub fn clipboardTextSet(self: *SDLBackend, text: []const u8) !void {
@@ -1130,6 +1122,23 @@ pub fn begin(self: *SDLBackend, arena: std.mem.Allocator) !void {
         }), "SDL_SetRenderClipRect in begin");
     }
     self.manage_backend_tracking.reset_begin();
+
+    if (self.paste_requested) blk: {
+        self.paste_requested = false;
+        if (c.SDL_HasClipboardText() == (if (sdl3) false else 0)) break :blk;
+
+        const p = c.SDL_GetClipboardText();
+        defer c.SDL_free(p); // must free even on error
+
+        const str = std.mem.span(p);
+        // Log error, but don't fail the application
+        if (str.len == 0) {
+            logErr("SDL_GetClipboardText in clipboardText") catch {};
+            break :blk;
+        }
+
+        _ = try dvui.currentWindow().addEventText(.{ .text = self.arena.dupe(u8, str) catch "Paste Error" });
+    }
 }
 
 pub fn clearWindow(self: *SDLBackend) !void {
@@ -2090,6 +2099,7 @@ pub fn SDL_keymod_to_dvui(keymod: u16) dvui.enums.Mod {
     if (keymod & (if (sdl3) c.SDL_KMOD_RALT else c.KMOD_RALT) > 0) m |= @backingInt(dvui.enums.Mod.ralt);
     if (keymod & (if (sdl3) c.SDL_KMOD_LGUI else c.KMOD_LGUI) > 0) m |= @backingInt(dvui.enums.Mod.lcommand);
     if (keymod & (if (sdl3) c.SDL_KMOD_RGUI else c.KMOD_RGUI) > 0) m |= @backingInt(dvui.enums.Mod.rcommand);
+    if (keymod & (if (sdl3) c.SDL_KMOD_MODE else c.KMOD_MODE) > 0) m |= @backingInt(dvui.enums.Mod.altgr);
 
     return @as(dvui.enums.Mod, @fromBackingInt(@intCast(m)));
 }
@@ -2175,7 +2185,7 @@ pub fn SDL_keysym_to_dvui(keysym: i32) dvui.enums.Key {
         c.SDLK_RALT => .right_alt,
         c.SDLK_LGUI => .left_command,
         c.SDLK_RGUI => .right_command,
-        c.SDLK_MENU => .menu,
+        c.SDLK_APPLICATION => .menu,
         c.SDLK_NUMLOCKCLEAR => .num_lock,
         c.SDLK_CAPSLOCK => .caps_lock,
         c.SDLK_PRINTSCREEN => .print,
@@ -2204,9 +2214,16 @@ pub fn SDL_keysym_to_dvui(keysym: i32) dvui.enums.Key {
         c.SDLK_PERIOD => .period,
         c.SDLK_SLASH => .slash,
         if (sdl3) c.SDLK_GRAVE else c.SDLK_BACKQUOTE => .grave,
+        c.SDLK_MODE => .altgr,
+        c.SDLK_EXCLAIM => .exclaim,
+        c.SDLK_DOLLAR => .dollar,
+        c.SDLK_ASTERISK => .asterisk,
+        c.SDLK_COLON => .colon,
+        c.SDLK_LESS => .less_than,
+        c.SDLK_THOUSANDSSEPARATOR => .squared,
 
         else => blk: {
-            log.debug("SDL_keysym_to_dvui unknown keysym {d}", .{keysym});
+            log.debug("SDL_keysym_to_dvui unknown keysym {d} \"{s}\"", .{ keysym, c.SDL_GetKeyName(@intCast(keysym)) });
             break :blk .unknown;
         },
     };

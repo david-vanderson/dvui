@@ -229,10 +229,10 @@ pub fn build(b: *std.Build) !void {
     const tiny_file_dialogs_option = b.option(bool, "tiny-file-dialogs", "OS-native file dialogs (default is backend specific)");
     const stb_image_option = b.option(bool, "stb-image", "Build stb_image (default is backend specific, some include stb_image)");
     const tree_sitter_option = b.option(bool, "tree-sitter", "Build tree sitter (default is backend specific)");
-    const tvg_option = b.option(bool, "tvg", "Build tvg (default true)") orelse true;
 
     const wio_joystick = b.option(bool, "wio_joystick", "Enable joystick for wio dependency");
     const wio_audio = b.option(bool, "wio_audio", "Enable audio for wio dependency");
+    const wio_macos_sdk_path = b.option([]const u8, "wio_macos_sdk_path", "Path to the macOS SDK for wio");
     const wio_unix_backends = b.option([]const u8, "wio_unix_backends", "List of wio backends for Unix (default: all)");
 
     // This option is triggered only if it involved with raylib backend of any kind
@@ -283,11 +283,6 @@ pub fn build(b: *std.Build) !void {
         "log_error_trace",
         b.option(bool, "log-error-trace", "If error logs should include the error return trace (automatically enabled with log stack traces)"),
     );
-    build_options.addOption(
-        bool,
-        "tvg",
-        tvg_option,
-    );
 
     const system_include_path = b.option(std.Build.LazyPath, "system_include_path", "system include path");
     const system_framework_path = b.option(std.Build.LazyPath, "system_framework_path", "system framework path");
@@ -327,9 +322,9 @@ pub fn build(b: *std.Build) !void {
         .linux_display_backend = linux_display_backend,
         .stb_image = stb_image_option,
         .tree_sitter = tree_sitter_option,
-        .tvg = tvg_option,
         .wio_joystick = wio_joystick,
         .wio_audio = wio_audio,
+        .wio_macos_sdk_path = wio_macos_sdk_path,
         .wio_unix_backends = wio_unix_backends,
         .glfw_linux_display = glfw_linux_display,
         .sdl3_system_include_path = system_include_path,
@@ -418,35 +413,32 @@ pub fn build(b: *std.Build) !void {
 
     // svg2tvg tool
     // see svgPathToTvgPath below for how to run this at build time
-    if (tvg_option) {
-        if (b.lazyDependency("svg2tvg", .{ .optimize = optimize, .target = target })) |svg2tvg_dep| {
-            const exe = b.addExecutable(.{
-                .name = "svg2tvg",
-                .root_module = b.createModule(.{
-                    .target = target,
-                    .optimize = optimize,
-                    .root_source_file = b.path("./tools/svg2tvg.zig"),
-                    .imports = &.{
-                        .{
-                            .name = "svg2tvg",
-                            .module = svg2tvg_dep.module("svg2tvg"),
-                        },
-                    },
-                }),
-            });
-            const compile_step = b.step("compile-svg2tvg", "Compile svg2tvg");
-            const compile_cmd = b.addInstallArtifact(exe, .{});
-            compile_step.dependOn(&compile_cmd.step);
+    const svg2tvg_dep = b.dependency("svg2tvg", .{ .optimize = optimize, .target = target });
+    const exe = b.addExecutable(.{
+        .name = "svg2tvg",
+        .root_module = b.createModule(.{
+            .target = target,
+            .optimize = optimize,
+            .root_source_file = b.path("./tools/svg2tvg.zig"),
+            .imports = &.{
+                .{
+                    .name = "svg2tvg",
+                    .module = svg2tvg_dep.module("svg2tvg"),
+                },
+            },
+        }),
+    });
+    const compile_step = b.step("compile-svg2tvg", "Compile svg2tvg");
+    const compile_cmd = b.addInstallArtifact(exe, .{});
+    compile_step.dependOn(&compile_cmd.step);
 
-            b.getInstallStep().dependOn(&exe.step);
+    b.getInstallStep().dependOn(&exe.step);
 
-            const run_cmd = b.addRunArtifact(exe);
-            run_cmd.step.dependOn(compile_step);
+    const run_cmd = b.addRunArtifact(exe);
+    run_cmd.step.dependOn(compile_step);
 
-            const run_step = b.step("svg2tvg", "Run svg2tvg");
-            run_step.dependOn(&run_cmd.step);
-        }
-    }
+    const run_step = b.step("svg2tvg", "Run svg2tvg");
+    run_step.dependOn(&run_cmd.step);
 }
 
 pub fn buildBackend(
@@ -623,7 +615,6 @@ pub fn buildBackend(
             _ = addExample("sdl2-standalone", b.path("examples/sdl-standalone.zig"), true, example_opts, dvui_opts);
             _ = addExample("sdl2-ontop", b.path("examples/sdl-ontop.zig"), true, example_opts, dvui_opts);
             _ = addExample("sdl2-app", b.path("examples/app.zig"), test_dvui_and_app, example_opts, dvui_opts);
-            _ = addExample("sdl2-multi-win", b.path("examples/sdl-multi-win.zig"), true, example_opts, dvui_opts);
         },
         .sdl3gpu => {
             dvui_opts.setDefaults(.{ .libc = true, .freetype = true, .tiny_file_dialogs = true, .stb_image = true, .tree_sitter = true });
@@ -785,7 +776,6 @@ pub fn buildBackend(
                 _ = addExample("sdl3-standalone", b.path("examples/sdl-standalone.zig"), true, example_opts, dvui_opts);
                 _ = addExample("sdl3-ontop", b.path("examples/sdl-ontop.zig"), true, example_opts, dvui_opts);
                 _ = addExample("sdl3-app", b.path("examples/app.zig"), test_dvui_and_app, example_opts, dvui_opts);
-                _ = addExample("sdl3-multi-win", b.path("examples/sdl-multi-win.zig"), true, example_opts, dvui_opts);
                 _ = addExample("sdl3-docking", b.path("examples/docking-standalone.zig"), true, example_opts, dvui_opts);
             }
         },
@@ -1064,7 +1054,6 @@ pub fn buildBackend(
                     .tiny_file_dialogs = false,
                     .stb_image = true,
                     .tree_sitter = false,
-                    .tvg = true,
                     // no tests or checks needed, they are check above in native build
                 };
 
@@ -1111,6 +1100,7 @@ pub fn buildBackend(
                 .enable_vulkan = (dvui_opts.render_backend == .vulkan or dvui_opts.render_backend == .vulkan_external),
                 .enable_joystick = dvui_opts.wio_joystick,
                 .enable_audio = dvui_opts.wio_audio,
+                .macos_sdk_path = dvui_opts.wio_macos_sdk_path,
                 .unix_backends = dvui_opts.wio_unix_backends,
             })) |wio| {
                 wio_backend_mod.addImport("wio", wio.module("wio"));
@@ -1206,9 +1196,9 @@ const DvuiModuleOptions = struct {
     linux_display_backend: ?LinuxDisplayBackend = null,
     stb_image: ?bool,
     tree_sitter: ?bool,
-    tvg: bool,
     wio_joystick: ?bool = null,
     wio_audio: ?bool = null,
+    wio_macos_sdk_path: ?[]const u8 = null,
     wio_unix_backends: ?[]const u8 = null,
     wio_module: ?*std.Build.Module = null,
     glfw_linux_display: ?GlfwLinuxDisplay = null,
@@ -1353,7 +1343,7 @@ pub fn addDvuiModule(
         .optimize = optimize,
         // NOTE: see sdl3_sanitize_c in linkSdl3 -- same ubsan-runtime-not-bundled issue for
         // the C sources this module compiles directly (e.g. vendor/stb/*.c below).
-        .sanitize_c = if (target.result.os.tag == .ios) .off else null,
+        .sanitize_c = if (target.result.os.tag == .ios or target.result.cpu.arch.isWasm()) .off else null,
         .imports = &.{
             .{
                 .name = "dvui-c",
@@ -1375,14 +1365,10 @@ pub fn addDvuiModule(
         }
     }
 
-    if (opts.tvg) {
-        if (b.lazyDependency("svg2tvg", .{
-            .target = target,
-            .optimize = optimize,
-        })) |dep| {
-            dvui_mod.addImport("svg2tvg", dep.module("svg2tvg"));
-        }
-    }
+    dvui_mod.addImport("svg2tvg", b.dependency("svg2tvg", .{
+        .target = target,
+        .optimize = optimize,
+    }).module("svg2tvg"));
 
     const renderer_mod = b.addModule(name ++ "_render_backend", .{
         .target = target,
@@ -1408,6 +1394,7 @@ pub fn addDvuiModule(
                 (b.lazyDependency("vulkan_headers", .{}) orelse return dvui_mod).path("registry/vk.xml");
             const vulkan = b.lazyDependency("vulkan", .{ .registry = registry }) orelse return dvui_mod;
             renderer_mod.addImport("vk", vulkan.module("vulkan-zig"));
+            addVulkanShaders(b, renderer_mod);
             renderer_mod.addImport("wio", opts.wio_module orelse @panic("Vulkan renderer requires the wio module"));
         },
         .vulkan_external => {
@@ -1418,6 +1405,7 @@ pub fn addDvuiModule(
                 (b.lazyDependency("vulkan_headers", .{}) orelse return dvui_mod).path("registry/vk.xml");
             const vulkan = b.lazyDependency("vulkan", .{ .registry = registry }) orelse return dvui_mod;
             renderer_mod.addImport("vk", vulkan.module("vulkan-zig"));
+            addVulkanShaders(b, renderer_mod);
         },
     }
     renderer_mod.addImport("dvui", dvui_mod);
@@ -1560,6 +1548,25 @@ fn addVulkanRendererModule(
     const vulkan = b.lazyDependency("vulkan", .{ .registry = registry }) orelse return renderer_mod;
     renderer_mod.addImport("vk", vulkan.module("vulkan-zig"));
     return renderer_mod;
+}
+
+/// Compiles the Zig shaders of the Vulkan renderer to SPIR-V and makes them
+/// available to `@embedFile("dvui.vert.spv")` / `@embedFile("dvui.frag.spv")`.
+fn addVulkanShaders(b: *std.Build, renderer_mod: *std.Build.Module) void {
+    // spirv32: spirv64 would require PhysicalStorageBufferAddresses and Int64
+    const shader_target = b.resolveTargetQuery(.{ .cpu_arch = .spirv32, .os_tag = .vulkan, .cpu_model = .{ .explicit = &std.Target.spirv.cpu.generic }, .ofmt = .spirv });
+    for ([_][]const u8{ "vert", "frag" }) |stage| {
+        const obj = b.addObject(.{
+            .name = b.fmt("dvui.{s}", .{stage}),
+            .root_module = b.createModule(.{
+                .root_source_file = b.path(b.fmt("src/backends/render/vulkan/dvui.{s}.zig", .{stage})),
+                .target = shader_target,
+                .optimize = .ReleaseSmall,
+            }),
+            .use_llvm = false,
+        });
+        renderer_mod.addAnonymousImport(b.fmt("dvui.{s}.spv", .{stage}), .{ .root_source_file = obj.getEmittedBin() });
+    }
 }
 
 const ExampleOptions = struct {
@@ -1735,7 +1742,7 @@ pub fn svgPathToTvgPath(b: *std.Build, svg_path: std.Build.LazyPath) std.Build.L
     // use fast and native options since this is just for building
     const optimize: std.builtin.OptimizeMode = .ReleaseFast;
     const target: std.Build.ResolvedTarget = b.graph.host;
-    const svg2tvg_dep = b.lazyDependency("svg2tvg", .{ .optimize = optimize, .target = target }).?;
+    const svg2tvg_dep = b.dependency("svg2tvg", .{ .optimize = optimize, .target = target });
     const svg2tvg_exe = b.addExecutable(.{
         .name = "svg2tvg",
         .root_module = b.createModule(.{
