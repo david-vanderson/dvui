@@ -443,9 +443,9 @@ pub const Key = enum {
     colon, // azerty: 2 left of right shift
     less_than, // azerty: between altgr and left key
     squared, // azerty: just left of the 1 key
+    plus, // norwegian: just right of the 0 key in the number row
 
     unknown,
-    plus,
 
     /// True if the key is any shift/control/alt/command/altgr key.
     pub fn isModifier(self: Key) bool {
