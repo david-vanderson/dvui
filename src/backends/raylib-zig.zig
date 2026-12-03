@@ -6,6 +6,7 @@ pub const raygui = @import("raygui");
 pub const zglfw = @import("zglfw");
 
 pub const kind: dvui.enums.Backend = .raylib_zig;
+const is_emscripten = @import("builtin").os.tag == .emscripten;
 
 pub const RaylibBackend = @This();
 pub const Context = *RaylibBackend;
@@ -35,8 +36,17 @@ previous_time: f64 = 0,
 mutex: std.Io.Mutex = .init,
 refreshing: bool = false,
 
-const vertexSource =
+// Required WebGL 2.0 support for emscripten.
+const vertexHeader = if (is_emscripten)
+    \\#version 300 es
+    \\precision highp float;
+else
     \\#version 330
+;
+
+const vertexSource =
+    vertexHeader ++
+    \\
     \\in vec3 vertexPosition;
     \\in vec2 vertexTexCoord;
     \\in vec4 vertexColor;
@@ -49,10 +59,19 @@ const vertexSource =
     \\    fragColor = vertexColor / 255.0;
     \\    gl_Position = mvp*vec4(vertexPosition, 1.0);
     \\}
+    ;
+
+// Required WebGL 2.0 support for emscripten.
+const fragHeader = if (is_emscripten)
+    \\#version 300 es
+    \\precision highp float;
+else
+    \\#version 330
 ;
 
 const fragSource =
-    \\#version 330
+    fragHeader ++
+    \\
     \\in vec2 fragTexCoord;
     \\in vec4 fragColor;
     \\out vec4 finalColor;
@@ -66,7 +85,7 @@ const fragSource =
     \\        finalColor = fragColor;
     \\    }
     \\}
-;
+    ;
 
 pub const InitOptions = struct {
     /// used for backend and dvui.io
@@ -155,11 +174,15 @@ pub fn init(io: std.Io, gpa: std.mem.Allocator) RaylibBackend {
         );
     }
 
+    const shader = raylib.cdef.LoadShaderFromMemory(vertexSource, fragSource);
+    if (!raylib.cdef.IsShaderValid(shader)) {
+        log.err("Failed to load builtin shader!", .{});
+    }
     return RaylibBackend{
         .io = io,
         .gpa = gpa,
         .frame_buffers = .empty,
-        .shader = raylib.cdef.LoadShaderFromMemory(vertexSource, fragSource),
+        .shader = shader,
         .VAO = @intCast(raylib.gl.cdef.rlLoadVertexArray()),
     };
 }
