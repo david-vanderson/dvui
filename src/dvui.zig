@@ -2015,6 +2015,7 @@ pub fn animationGet(id: Id, key: []const u8) ?Animation {
 }
 
 /// How long a hover fade (see `hoverFade`) takes to reach full intensity.
+/// This also affects focus ring/indication and new floatingWindow fade in.
 pub var hover_fade_secs: f32 = 0.12;
 
 /// Fades toward 1 while `on` and toward 0 while not, taking `secs` for a full
@@ -5182,7 +5183,10 @@ pub fn checkbox(src: std.builtin.SourceLocation, target: *bool, label_str: ?[]co
     const hover_t = dvui.hoverFade(b.data().id, hovered);
 
     if (b.data().visible()) {
-        const focused = b.data().id == dvui.focusedWidgetId();
+        var focused: f32 = 0.0;
+        if (b.data().id == dvui.focusedWidgetId()) {
+            focused = dvui.stateFade(b.data().id, "_focus_fade", true, dvui.hover_fade_secs);
+        }
         const pressed = dvui.captured(b.data().id);
         checkmark(target.*, focused, rs, pressed, hover_t, options);
     }
@@ -5195,13 +5199,13 @@ pub fn checkbox(src: std.builtin.SourceLocation, target: *bool, label_str: ?[]co
     return ret;
 }
 
-pub fn checkmark(checked: bool, focused: bool, rs: RectScale, pressed: bool, hover_t: f32, opts: Options) void {
+pub fn checkmark(checked: bool, focused_alpha: f32, rs: RectScale, pressed: bool, hover_t: f32, opts: Options) void {
     const cornerRad = opts.cornersGet().finalize(opts.theme).scale(rs.s, CornerRect.Physical);
     const outer = rs.r.snapToPixels();
     outer.fill(cornerRad, .{ .color = opts.color(.border), .fade = 1.0 });
 
-    if (focused) {
-        outer.stroke(cornerRad, .{ .thickness = 2 * rs.s, .color = .{ .color = dvui.themeGet().focus } });
+    if (focused_alpha > 0.0) {
+        outer.stroke(cornerRad, .{ .thickness = 2 * rs.s, .color = .{ .color = dvui.themeGet().focus.opacity(focused_alpha) } });
     }
 
     var options = opts;
@@ -5271,7 +5275,10 @@ pub fn radio(src: std.builtin.SourceLocation, active: bool, label_str: ?[]const 
     const hover_t = dvui.hoverFade(b.data().id, hovered);
 
     if (b.data().visible()) {
-        const focused = b.data().id == dvui.focusedWidgetId();
+        var focused: f32 = 0.0;
+        if (b.data().id == dvui.focusedWidgetId()) {
+            focused = dvui.stateFade(b.data().id, "_focus_fade", true, dvui.hover_fade_secs);
+        }
         const pressed = dvui.captured(b.data().id);
         radioCircle(active or ret, focused, rs, pressed, hover_t, options);
     }
@@ -5284,13 +5291,13 @@ pub fn radio(src: std.builtin.SourceLocation, active: bool, label_str: ?[]const 
     return ret;
 }
 
-pub fn radioCircle(active: bool, focused: bool, rs: RectScale, pressed: bool, hover_t: f32, opts: Options) void {
+pub fn radioCircle(active: bool, focused_alpha: f32, rs: RectScale, pressed: bool, hover_t: f32, opts: Options) void {
     const cornerRad = CornerRect.Physical.round(1000);
     const r = rs.r.snapToPixels();
     r.fill(cornerRad, .{ .color = opts.color(.border), .fade = 1.0 });
 
-    if (focused) {
-        r.stroke(cornerRad, .{ .thickness = 2 * rs.s, .color = .{ .color = dvui.themeGet().focus } });
+    if (focused_alpha > 0.0) {
+        r.stroke(cornerRad, .{ .thickness = 2 * rs.s, .color = .{ .color = dvui.themeGet().focus.opacity(focused_alpha) } });
     }
 
     var options = opts;

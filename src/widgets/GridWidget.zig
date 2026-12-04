@@ -439,9 +439,10 @@ pub const CellWidget = struct {
         self.data().borderAndBackground(.{ .fade = init_opts.fade });
 
         if (self.grid_focus and init_opts.draw_focus) {
+            const t = dvui.hoverFade(self.data().id, true);
             const rs = self.data().backgroundRectScale();
             if (!rs.r.empty()) {
-                const fill = (dvui.themeGet().text_select orelse dvui.themeGet().color(.highlight, .fill)).opacity(0.75);
+                const fill = (dvui.themeGet().text_select orelse dvui.themeGet().color(.highlight, .fill)).opacity(0.75 * t);
                 rs.r.fill(self.data().options.cornersGet().scale(rs.s, dvui.CornerRect.Physical), .{ .color = .{ .color = fill } });
             }
         }
