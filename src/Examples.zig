@@ -331,6 +331,7 @@ pub fn dialogDirect() void {
     const extra_stuff: *bool = dvui.dataGetPtrDefault(null, dialog_win.data().id, "extra_stuff", bool, false);
     const render_offscreen: *bool = dvui.dataGetPtrDefault(null, dialog_win.data().id, "render_offscreen", bool, true);
     const alpha: *f32 = dvui.dataGetPtrDefault(null, dialog_win.data().id, "alpha", f32, 1.0);
+    var prev_alpha: ?f32 = null;
 
     var pic: ?dvui.Picture = null;
     if (render_offscreen.*) {
@@ -341,7 +342,7 @@ pub fn dialogDirect() void {
 
     if (pic == null) {
         render_offscreen.* = false;
-        dvui.alphaSet(alpha.*);
+        prev_alpha = dvui.alpha(alpha.*);
     }
 
     // background for dialog_win (since it has background false)
@@ -407,13 +408,13 @@ pub fn dialogDirect() void {
 
     if (pic) |*p| {
         p.stop();
-        dvui.alphaSet(alpha.*);
+        prev_alpha = dvui.alpha(alpha.*);
 
         // here is where the picture is rendered to the screen
         p.deinit();
     }
 
-    dvui.alphaSet(1.0);
+    if (prev_alpha) |pa| dvui.alphaSet(pa);
 }
 
 pub fn show_stroke_test_window() void {
