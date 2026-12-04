@@ -27,6 +27,10 @@ pub const InitOptions = struct {
     /// Scroll options for the grid body
     scroll_opts: dvui.ScrollAreaWidget.InitOpts = .{},
 
+    /// How many cols in the grid.  If null use the max cell col we saw last
+    /// frame.  Required to use `colsVisible`.
+    cols: ?usize = null,
+
     /// How many rows in the grid.  If null use the max cell row we saw last
     /// frame.  Required to use `rowsVisible`.
     rows: ?usize = null,
@@ -103,6 +107,7 @@ layout_only: bool,
 last_focus: dvui.Id = .zero,
 cols: usize,
 rows: usize,
+cols_provided: bool = false,
 rows_provided: bool = false,
 max_seen_col: isize = -1,
 max_seen_row: isize = -1,
@@ -200,8 +205,9 @@ pub fn init(self: *GridWidget, src: std.builtin.SourceLocation, init_opts: InitO
         dvui.dataRemove(null, self.data().id, "_auto_size");
     }
 
-    self.cols = dvui.dataGet(null, self.data().id, "_cols", usize) orelse 0;
+    self.cols = init_opts.cols orelse dvui.dataGet(null, self.data().id, "_cols", usize) orelse 0;
     self.rows = init_opts.rows orelse dvui.dataGet(null, self.data().id, "_rows", usize) orelse 0;
+    if (init_opts.cols) |_| self.cols_provided = true;
     if (init_opts.rows) |_| self.rows_provided = true;
 
     self.col_widths = dvui.dataGetSlice(null, self.data().id, "_col_widths", []f32) orelse &.{};
@@ -351,6 +357,7 @@ pub fn rowsVisible(self: *GridWidget) struct { usize, usize } {
         rh = self.rowHeight(r);
     }
 
+    // back up for extra
     for (0..extra) |_| {
         if (r == 0) continue;
         r -= 1;
@@ -375,6 +382,57 @@ pub fn rowsVisible(self: *GridWidget) struct { usize, usize } {
     //std.debug.print("first {d} {d} to {d} {d} start {d} {d}\n", .{ self.first_visible_row, self.first_visible_row_y, r, y, start_y, end_y });
 
     return .{ start, @min(r + extra, self.rows) };
+}
+
+/// Return first/last col in the viewport.  Must pass `.cols` to `init`.
+pub fn colsVisible(self: *GridWidget) struct { usize, usize } {
+    if (!self.cols_provided) {
+        dvui.log.err("GridWidget: {x} colsVisible() requires InitOptions.cols", .{self.data().id});
+        dvui.Debug.errorOutline(self.data().rectScale().r);
+        return .{ 0, self.cols };
+    }
+
+    if (self.msi.viewport.w == 0) {
+        // First frame, run the cols we are likely to see.
+        return .{ 0, @min(10, self.cols) };
+    }
+
+    // expand the visible cols by this on each side so keyboard navigation
+    // works to unseen cols
+    const extra: usize = 1;
+    const start_x: f32 = @max(0, self.frame_viewport.x);
+    const end_x: f32 = self.frame_viewport.x + self.msi.viewport.w;
+
+    var c: usize = 0;
+    var x: f32 = 0;
+    var cw: f32 = self.colWidth(c);
+
+    // find first col where right edge is visible
+    while (c < self.cols and (x + cw) <= start_x) {
+        c += 1;
+        x += cw;
+        cw = self.colWidth(c);
+    }
+
+    // back up for extra
+    for (0..extra) |_| {
+        if (c == 0) continue;
+        c -= 1;
+        cw = self.colWidth(c);
+        x -= cw;
+    }
+
+    const start = c;
+
+    // go until first non-visible col (because last is exclusive)
+    while (c < self.cols and x < end_x) {
+        c += 1;
+        x += cw;
+        cw = self.colWidth(c);
+    }
+
+    //std.debug.print("colsVisible {d} to {d}\n", .{ start, @min(c + extra, self.cols) });
+    return .{ start, @min(c + extra, self.cols) };
 }
 
 pub fn widget(self: *GridWidget) dvui.Widget {
@@ -1484,9 +1542,8 @@ pub fn deinit(self: *GridWidget) void {
     dvui.dataSet(null, self.data().id, "_rows", @as(usize, @intCast(self.max_seen_row + 1)));
     if (!self.layout_only) {
         if (self.data().accesskit_node()) |ak_node| {
-            const num_rows = if (self.rows_provided) self.rows else @as(usize, @intCast(self.max_seen_row + 1));
-            dvui.AccessKit.nodeSetRowCount(ak_node, num_rows);
-            dvui.AccessKit.nodeSetColumnCount(ak_node, @intCast(self.max_seen_col + 1));
+            dvui.AccessKit.nodeSetRowCount(ak_node, self.rows);
+            dvui.AccessKit.nodeSetColumnCount(ak_node, self.cols);
         }
     }
 

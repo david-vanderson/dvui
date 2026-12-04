@@ -20,6 +20,7 @@ pub fn gridStyling() void {
     const expand_cols = dvui.dataGetPtrDefault(null, uniqueId, "expand_cols", bool, false);
     const resizable = dvui.dataGetPtrDefault(null, uniqueId, "resizable", bool, true);
     const rows_visible = dvui.dataGetPtrDefault(null, uniqueId, "rows_visible", bool, true);
+    const cols_visible = dvui.dataGetPtrDefault(null, uniqueId, "cols_visible", bool, true);
     const cols = dvui.dataGetPtrDefault(null, uniqueId, "cols", f32, 5);
     const rows = dvui.dataGetPtrDefault(null, uniqueId, "rows", f32, 100);
     var auto_size: ?dvui.GridWidget.AutoSize = null;
@@ -37,13 +38,14 @@ pub fn gridStyling() void {
         defer scroll.deinit();
 
         _ = dvui.checkbox(@src(), col_header, "Column Header", .{});
+        _ = dvui.checkbox(@src(), cols_visible, "Only Visible Cols", .{});
         if (dvui.checkbox(@src(), rows_visible, "Only Visible Rows", .{})) {
             if (!rows_visible.*) rows.* = @min(rows.*, 250);
         }
         _ = dvui.checkbox(@src(), expand, "Expand Horizontal", .{});
         _ = dvui.checkbox(@src(), expand_cols, "Expand Cols", .{});
         _ = dvui.checkbox(@src(), resizable, "Resizable", .{});
-        _ = dvui.sliderEntry(@src(), "cols: {d}", .{ .value = cols, .min = 0, .max = 100, .interval = 1 }, .{});
+        _ = dvui.sliderEntry(@src(), "cols: {d}", .{ .value = cols, .min = 0, .max = 1000, .interval = 1 }, .{});
         _ = dvui.sliderEntry(@src(), "rows: {d}", .{ .value = rows, .min = 0, .max = 100_000, .interval = 1 }, .{});
 
         if (dvui.expander(@src(), "Auto Size", .{ .default_expanded = true }, .{ .expand = .horizontal })) {
@@ -108,7 +110,7 @@ pub fn gridStyling() void {
     }
 
     {
-        var grid = dvui.grid(@src(), .{ .scroll_opts = .{ .horizontal = .auto }, .rows = if (rows_visible.*) @trunc(rows.*) else null }, .{ .expand = if (expand.*) .both else .vertical, .max_size_content = .height(100) });
+        var grid = dvui.grid(@src(), .{ .scroll_opts = .{ .horizontal = .auto }, .cols = if (cols_visible.*) @trunc(cols.*) else null, .rows = if (rows_visible.*) @trunc(rows.*) else null }, .{ .expand = if (expand.*) .both else .vertical, .max_size_content = .height(100) });
         defer grid.deinit();
 
         if (auto_size) |which| grid.autoSize(which);
@@ -127,8 +129,13 @@ pub fn gridStyling() void {
         if (rows_visible.*) {
             start_row, end_row = grid.rowsVisible();
         }
+        var start_col: usize = 0;
+        var end_col: usize = @trunc(cols.*);
+        if (cols_visible.*) {
+            start_col, end_col = grid.colsVisible();
+        }
         for (start_row..end_row) |row| {
-            for (0..@trunc(cols.*)) |col| {
+            for (start_col..end_col) |col| {
                 if ((row == 1 or row == 2) and (col == 2 or col == 3)) continue;
                 const fill: ?dvui.ColorOrGradient = switch (local.banding) {
                     .none => null,
