@@ -29,6 +29,7 @@ tex_uv: Size,
 old_target: dvui.RenderTarget = undefined,
 old_clip: ?Rect.Physical = null,
 layout: dvui.BasicLayout = .{},
+prev_alpha: f32 = undefined,
 
 /// It's expected to call this when `self` is `undefined`
 pub fn init(self: *CacheWidget, src: std.builtin.SourceLocation, init_opts: InitOptions, opts: Options) void {
@@ -108,6 +109,11 @@ pub fn init(self: *CacheWidget, src: std.builtin.SourceLocation, init_opts: Init
                 // clip to just us, even if we are off screen
                 self.old_clip = dvui.clipGet();
                 dvui.clipSet(rs.r);
+
+                // set alpha to full opaque while making the texture, the alpha
+                // will be applied when the texture itself is drawn
+                self.prev_alpha = dvui.alpha(1.0);
+                dvui.alphaSet(1.0);
             } else if (self.state != .texture_create_error) {
                 // `textureCreateTarget` returned null, indicating render target are unsupported
                 dvui.dataSet(null, self.data().id, "_unsupported", true);
@@ -173,6 +179,7 @@ pub fn deinit(self: *CacheWidget) void {
         dvui.clipSet(clip);
     }
     if (self.caching_tex) |tex| blk: {
+        dvui.alphaSet(self.prev_alpha);
         _ = dvui.renderTargetReset(tex, self.old_target);
 
         // convert texture target to normal texture, destroys self.caching_tex

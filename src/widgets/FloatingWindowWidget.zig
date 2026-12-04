@@ -120,6 +120,8 @@ auto_size: bool = false,
 auto_size_refresh_prev_value: ?u8 = null,
 drag_part: ?DragPart = null,
 drag_area: Rect.Physical = undefined,
+// Null while window is opaque (every frame once the fade has finished).
+prev_alpha: ?f32 = null,
 
 pub fn init(self: *FloatingWindowWidget, src: std.builtin.SourceLocation, init_opts: InitOptions, opts: Options) void {
     const options = defaults.override(opts);
@@ -307,6 +309,13 @@ pub fn drawBackground(self: *FloatingWindowWidget) void {
         col.a = self.init_options.modal_alpha orelse (if (dvui.themeGet().dark) 60 else 80);
         dvui.windowRectPixels().fill(.{}, .{ .color = .{ .color = col } });
     }
+
+    // The first call holds at 0, so the measuring first frame stays
+    // invisible and the fade starts on the first frame on screen.
+    // Do this after the modal fill above so going from one modal dialog to
+    // another doesn't flicker the modal fill.
+    const t = dvui.stateFade(self.data().id, "_fade_in", true, dvui.hover_fade_secs);
+    if (t < 1) self.prev_alpha = dvui.alpha(t);
 
     // we are using BoxWidget to do border/background
     self.layout = @as(BoxWidget, undefined);
@@ -591,6 +600,7 @@ pub fn minSizeForChild(self: *FloatingWindowWidget, s: Size) void {
 pub fn deinit(self: *FloatingWindowWidget) void {
     defer if (dvui.widgetIsAllocated(self)) dvui.widgetFree(self);
     defer self.* = undefined;
+    defer if (self.prev_alpha) |a| dvui.alphaSet(a);
     if (self.layout) |*l| l.deinit();
 
     if (self.auto_size_refresh_prev_value) |pv| {
