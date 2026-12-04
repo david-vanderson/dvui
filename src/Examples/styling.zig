@@ -146,29 +146,25 @@ fn gradientDemoControls(parent_id: dvui.Id) dvui.ColorOrGradient {
 pub fn styling() void {
     {
         var hbox = dvui.box(@src(), .{ .dir = .horizontal }, .{});
-        defer hbox.deinit();
 
-        const start = dvui.dataGetPtrDefault(null, hbox.data().id, "start", f32, 5);
-        const end = dvui.dataGetPtrDefault(null, hbox.data().id, "end", f32, 7);
+        dvui.label(@src(), "Hover/Focus Fade", .{}, .{});
+        _ = dvui.sliderEntry(@src(), "hover fade: {d:0.2}", .{ .value = &dvui.hover_fade_secs, .min = 0, .max = 1.0, .interval = 0.01 }, .{ .min_size_content = .width(200) });
 
-        const txt = "Highlighted Label";
-        dvui.labelEx(@src(), txt, .{}, .{ .sel_start = @trunc(@min(start.*, end.*)), .sel_end = @trunc(@max(start.*, end.*)) }, .{});
+        hbox.deinit();
 
-        _ = dvui.sliderEntry(@src(), "start: {d:0.0}", .{ .value = start, .min = 0, .max = txt.len, .interval = 1 }, .{});
-        _ = dvui.sliderEntry(@src(), "end: {d:0.0}", .{ .value = end, .min = 0, .max = txt.len, .interval = 1 }, .{});
+        var hbox2 = dvui.box(@src(), .{ .dir = .horizontal }, .{});
+        dvui.label(@src(), " - also affects new dialogs", .{}, .{ .gravity_y = 0.5 });
+        if (dvui.button(@src(), "Test Dialog", .{}, .{})) {
+            dvui.dialog(@src(), .{}, .{ .modal = false, .title = "Fade Test", .message = "This dialog should fade in if the hover fade value is greater than 0" });
+        }
+        hbox2.deinit();
     }
 
     {
-        {
-            var hbox = dvui.box(@src(), .{ .dir = .horizontal }, .{});
-            defer hbox.deinit();
+        dvui.label(@src(), "Styling Buttons", .{}, .{});
 
-            dvui.label(@src(), "Styling Buttons", .{}, .{});
-            _ = dvui.sliderEntry(@src(), "hover fade: {d:0.2}", .{ .value = &dvui.hover_fade_secs, .min = 0, .max = 1.0, .interval = 0.01 }, .{ .min_size_content = .width(200) });
-        }
-
-        var hbox = dvui.box(@src(), .{ .dir = .horizontal }, .{});
-        defer hbox.deinit();
+        var fbox = dvui.flexbox(@src(), .{}, .{});
+        defer fbox.deinit();
 
         _ = dvui.button(@src(), "Highlight", .{}, .{ .style = .highlight });
         _ = dvui.button(@src(), "Error", .{}, .{ .style = .err });
@@ -192,33 +188,6 @@ pub fn styling() void {
     }
 
     {
-        dvui.label(@src(), "Other Hover States", .{}, .{});
-
-        var hbox = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal });
-        defer hbox.deinit();
-
-        const checked = dvui.dataGetPtrDefault(null, hbox.data().id, "checked", bool, false);
-        const choice = dvui.dataGetPtrDefault(null, hbox.data().id, "choice", usize, 0);
-        const fraction = dvui.dataGetPtrDefault(null, hbox.data().id, "fraction", f32, 0.5);
-        const value = dvui.dataGetPtrDefault(null, hbox.data().id, "value", f32, 0.5);
-
-        var controls = dvui.box(@src(), .{}, .{ .min_size_content = .width(220) });
-        defer controls.deinit();
-
-        _ = dvui.checkbox(@src(), checked, "Checkbox", .{});
-        if (dvui.radio(@src(), choice.* == 0, "Radio One", .{})) choice.* = 0;
-        if (dvui.radio(@src(), choice.* == 1, "Radio Two", .{})) choice.* = 1;
-        _ = dvui.slider(@src(), .{ .fraction = fraction }, .{ .expand = .horizontal });
-        _ = dvui.sliderEntry(@src(), "value: {d:0.2}", .{ .value = value, .min = 0, .max = 1, .interval = 0.01 }, .{});
-
-        var scroll = dvui.scrollArea(@src(), .{ .vertical_bar = .show }, .{ .min_size_content = .{ .w = 180, .h = 100 }, .max_size_content = .{ .w = 180, .h = 100 }, .style = .content, .color_text = .{ .color = dvui.themeGet().focus } });
-        defer scroll.deinit();
-        for (0..12) |i| {
-            dvui.label(@src(), "Scroll item {d}", .{i}, .{ .id_extra = i });
-        }
-    }
-
-    {
         dvui.label(@src(), "Pass Theme Directly", .{}, .{});
 
         var fbox = dvui.flexbox(@src(), .{}, .{});
@@ -238,9 +207,25 @@ pub fn styling() void {
         var hbox = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .min_size_content = .{ .h = 9 } });
         defer hbox.deinit();
 
+        _ = dvui.separator(@src(), .{ .expand = .horizontal, .gravity_y = 0.5 });
+
         dvui.label(@src(), "separators", .{}, .{ .gravity_y = 0.5 });
 
         _ = dvui.separator(@src(), .{ .expand = .horizontal, .gravity_y = 0.5 });
+    }
+
+    {
+        var hbox = dvui.box(@src(), .{ .dir = .horizontal }, .{});
+        defer hbox.deinit();
+
+        const start = dvui.dataGetPtrDefault(null, hbox.data().id, "start", f32, 5);
+        const end = dvui.dataGetPtrDefault(null, hbox.data().id, "end", f32, 7);
+
+        const txt = "Highlighted Label";
+        dvui.labelEx(@src(), txt, .{}, .{ .sel_start = @trunc(@min(start.*, end.*)), .sel_end = @trunc(@max(start.*, end.*)) }, .{});
+
+        _ = dvui.sliderEntry(@src(), "start: {d:0.0}", .{ .value = start, .min = 0, .max = txt.len, .interval = 1 }, .{});
+        _ = dvui.sliderEntry(@src(), "end: {d:0.0}", .{ .value = end, .min = 0, .max = txt.len, .interval = 1 }, .{});
     }
 
     {
