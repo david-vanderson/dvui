@@ -55,10 +55,6 @@ pub const InitOptions = struct {
     /// decides whether to run floating window).
     open_flag: ?*bool = null,
 
-    /// Seconds to fade in from invisible when the window opens. 0 opens at
-    /// full opacity.
-    fade_in_secs: f32 = 0,
-
     /// Whether to allow resizing the window by dragging the edges/corners.
     resize: Resize = .all,
 
@@ -303,13 +299,6 @@ pub fn init(self: *FloatingWindowWidget, src: std.builtin.SourceLocation, init_o
         AccessKit.nodeAddAction(ak_node, AccessKit.Action.focus);
     }
 
-    if (self.init_options.fade_in_secs > 0) {
-        // The first call holds at 0, so the measuring first frame stays
-        // invisible and the fade starts on the first frame on screen.
-        const t = dvui.stateFade(self.data().id, "__fade_in", true, self.init_options.fade_in_secs);
-        if (t < 1) self.prev_alpha = dvui.alpha(t);
-    }
-
     dvui.toastsShow(self.data().id, .cast(self.data().rect));
 }
 
@@ -320,6 +309,13 @@ pub fn drawBackground(self: *FloatingWindowWidget) void {
         col.a = self.init_options.modal_alpha orelse (if (dvui.themeGet().dark) 60 else 80);
         dvui.windowRectPixels().fill(.{}, .{ .color = .{ .color = col } });
     }
+
+    // The first call holds at 0, so the measuring first frame stays
+    // invisible and the fade starts on the first frame on screen.
+    // Do this after the modal fill above so going from one modal dialog to
+    // another doesn't flicker the modal fill.
+    const t = dvui.stateFade(self.data().id, "_fade_in", true, dvui.hover_fade_secs);
+    if (t < 1) self.prev_alpha = dvui.alpha(t);
 
     // we are using BoxWidget to do border/background
     self.layout = @as(BoxWidget, undefined);
