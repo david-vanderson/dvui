@@ -1088,12 +1088,6 @@ pub fn cellMinSize(self: *GridWidget, col: usize, row: usize, min_size: dvui.Siz
         self.col_header_height_auto = @max(self.col_header_height_auto, min_size.h);
     } else {
         const h = @max(ROW_MIN_HEIGHT, min_size.h);
-        if (self.row_height_default.*) |def| {
-            self.row_height_default.* = @max(ROW_MIN_HEIGHT, @min(def, h));
-        } else {
-            self.row_height_default.* = @max(ROW_MIN_HEIGHT, h);
-        }
-
         const pp = std.sort.partitionPoint(RowHeight, self.row_heights_auto.items, row, RowHeight.lower);
         if (pp == self.row_heights_auto.items.len or self.row_heights_auto.items[pp].row > row) {
             self.row_heights_auto.insert(dvui.currentWindow().arena(), pp, .{ .row = row, .height = h }) catch {};
@@ -1511,10 +1505,39 @@ pub fn deinit(self: *GridWidget) void {
         }
 
         if (which == .rows or which == .both) {
+            // set default to most common row height
+            var heights: std.AutoHashMapUnmanaged(u32, u32) = .empty;
+
             for (self.row_heights_auto.items) |rh| {
                 if (rh.height != self.rowHeight(rh.row)) {
                     //std.debug.print("row {d} prev {d} new {d}\n", .{ rh.row, self.rowHeight(rh.row), rh.height });
                     auto_size_next_frame = true;
+                }
+
+                const gop = heights.getOrPut(dvui.currentWindow().arena(), @bitCast(rh.height)) catch null;
+                if (gop) |gp| {
+                    if (gp.found_existing) {
+                        gp.value_ptr.* += 1;
+                    } else {
+                        gp.value_ptr.* = 0;
+                    }
+                }
+            }
+
+            var most_h: ?f32 = null;
+            var most_c: u32 = 0;
+            var it = heights.iterator();
+            while (it.next()) |kv| {
+                if (kv.value_ptr.* > most_c) {
+                    most_c = kv.value_ptr.*;
+                    most_h = @bitCast(kv.key_ptr.*);
+                }
+            }
+
+            if (most_h) |h| {
+                if (most_c > 1) {
+                    self.row_height_default.* = h;
+                    //std.debug.print("setting row height default to {d}\n", .{h});
                 }
             }
 
