@@ -820,9 +820,13 @@ pub fn buildBackend(
             if (maybe_ray) |ray| {
                 raylib_backend_mod.linkLibrary(ray.artifact("raylib"));
                 raylib_translate_c.addIncludePath(ray.artifact("raylib").getEmittedIncludeTree());
-
                 // This is to support variable framerate
-                raylib_translate_c.addIncludePath(ray.path("src/external/glfw/include/GLFW"));
+                raylib_translate_c.addIncludePath(ray.path("src/external/glfw/include/"));
+
+                if (target.result.os.tag == .emscripten) {
+                    const emsdk = b.lazyDependency("emsdk", .{}) orelse return;
+                    raylib_translate_c.addIncludePath(emsdk.path("upstream/emscripten/cache/sysroot/include"));
+                }
             }
 
             const dvui_raylib = addDvuiModule("dvui_raylib", dvui_opts);
@@ -1351,6 +1355,12 @@ pub fn addDvuiModule(
             },
         },
     });
+    if (opts.target.result.os.tag == .emscripten) {
+        const emsdk = b.lazyDependency("emsdk", .{}) orelse return dvui_mod;
+        const p = emsdk.path("upstream/emscripten/cache/sysroot/include");
+        dvui_translate_c.addSystemIncludePath(p);
+        dvui_mod.addSystemIncludePath(p);
+    }
     dvui_mod.addOptions("build_options", opts.build_options);
     dvui_mod.addOptions("default_options", opts.makeDefaults());
 
