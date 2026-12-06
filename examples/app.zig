@@ -49,6 +49,10 @@ var extra_os_win: bool = false;
 // Runs before the first frame, after backend and dvui.Window.init()
 // - runs between win.begin()/win.end()
 pub fn appInit(win: *dvui.Window) !void {
+    if (dvui.App.main_init) |_| {
+        // juicy main stuff if backend provided
+    }
+
     orig_content_scale = win.content_scale;
 
     // Add your own bundled font files...:
