@@ -39,6 +39,11 @@
             .hash = "raylib-6.0.0-whq8uM2eNwXVGGNZwCSIfww2flgpamJLoaJ9Tau5lbJa",
             .lazy = true,
         },
+        .emsdk = .{
+            .url = "https://github.com/emscripten-core/emsdk/archive/refs/tags/4.0.9.tar.gz",
+            .hash = "N-V-__8AAJl1DwBezhYo_VE6f53mPVm00R-Fk28NPW7P14EQ",
+            .lazy = true,
+        },
         .wio = .{
             .url = "git+https://github.com/ypsvlq/wio.git#84ca69a1bc26913936e7625460d1fbd4e44083a2",
             .hash = "wio-0.0.0-8xHrr2geCAB1K__HXVz2I-UJYkM7BEABj4KRMalqWtQ5",
