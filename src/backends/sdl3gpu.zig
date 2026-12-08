@@ -348,6 +348,7 @@ rendertarget_pipeline: *c.SDL_GPUGraphicsPipeline = undefined,
 external_cmdbuffer: bool = false,
 cmd: ?*c.SDL_GPUCommandBuffer = null,
 swapchain_texture: ?*c.SDL_GPUTexture = null,
+swapchain_size: ?dvui.Size.Physical = null,
 current_render_target: ?*BackendTextureTarget = null,
 current_render_target_size: ?dvui.Size.Physical = null,
 current_render_pass: ?*c.SDL_GPURenderPass = null,
@@ -1176,6 +1177,8 @@ pub fn begin(self: *SDLBackend, arena: std.mem.Allocator) !void {
         self.swapchain_texture = null;
         return;
     }
+
+    self.swapchain_size = .{ .w = @floatFromInt(swapchain_w), .h = @floatFromInt(swapchain_h) };
 }
 
 pub fn finishRenderingCurrentTarget(self: *SDLBackend, final: bool) !void {
@@ -1224,7 +1227,9 @@ pub fn finishRenderingCurrentTarget(self: *SDLBackend, final: bool) !void {
     c.SDL_BindGPUVertexBuffers(self.current_render_pass, 0, &vertexBuffer, 1);
     c.SDL_BindGPUIndexBuffer(self.current_render_pass, &indexBuffer, IndexElementSize);
 
-    const size = if (self.current_render_target_size) |s| s else self.last_pixel_size;
+    // Usually last_pixel_size works, but sometimes (like full-screening a mac
+    // app) it can be out of date, that's why we track swapchain_size
+    const size = if (self.current_render_target_size) |s| s else self.swapchain_size orelse self.last_pixel_size;
     var targetScissor = c.SDL_Rect{
         .x = 0,
         .y = 0,
