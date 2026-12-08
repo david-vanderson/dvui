@@ -60,6 +60,12 @@ pub const Target = struct {
         dvui.currentWindow().backend.textureClearTarget(self);
     }
 
+    /// True if the backend threw away this target, and it must be regenerated.
+    /// `target` does not need to be destroyed. See `Texture.lost`.
+    pub fn lost(target: Target) bool {
+        return dvui.currentWindow().backend.textureLost(target);
+    }
+
     pub fn cast(t: Texture) Target {
         return .{ .ptr = t.ptr, .width = t.width, .height = t.height, .format = t.format, .interpolation = t.interpolation, .wrap_u = t.wrap_u, .wrap_v = t.wrap_v };
     }
@@ -476,6 +482,15 @@ pub fn destroyLater(texture: Texture) void {
     cw.texture_cache.trash.append(cw.gpa, texture) catch |err| {
         dvui.log.err("Texture destroyLater got {any}\n", .{err});
     };
+}
+
+/// True if the backend threw away this texture, and it must be regenerated.
+/// `texture` does not need to be destroyed.
+///
+/// Currently only happens on web (js event "webglcontextlost"), typically in a
+/// background tab on mobile.
+pub fn lost(texture: Texture) bool {
+    return dvui.currentWindow().backend.textureLost(texture);
 }
 
 const std = @import("std");
