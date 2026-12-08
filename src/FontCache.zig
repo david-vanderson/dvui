@@ -289,7 +289,11 @@ pub const Entry = struct {
     /// This needs to be called before rendering of glyphs as the uv coordinates
     /// of the glyphs will not be correct if the atlas needs to be generated.
     pub fn getTextureAtlas(self: *Entry, gpa: std.mem.Allocator, backend: Backend) Backend.TextureError!Texture {
-        if (self.texture_atlas_cache) |tex| return tex;
+        if (self.texture_atlas_cache) |tex| {
+            if (!tex.lost()) return tex;
+
+            self.texture_atlas_cache = null;
+        }
 
         // number of extra pixels to add on each side of each glyph
         const pad = 1;

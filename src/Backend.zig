@@ -137,6 +137,28 @@ pub fn textureCreateTarget(self: Backend, options: dvui.Texture.CreateOptions) T
     return self.renderer().textureCreateTarget(options);
 }
 
+/// True if the backend threw this texture away, and usage code must generate a
+/// new texture.  The old texture does not need to be destroyed.
+///
+/// On web this can happen in a background browser tab, especially on mobile
+/// (js event "webglcontextlost").
+pub fn textureLost(self: Backend, texture: dvui.Texture) bool {
+    if (comptime @hasDecl(Implementation, "textureLost")) {
+        return self.impl.textureLost(texture);
+    } else {
+        return false;
+    }
+}
+
+/// Same as `textureLost` for texture targets.
+pub fn textureLostTarget(self: Backend, texture: dvui.TextureTarget) bool {
+    if (comptime @hasDecl(Implementation, "textureLostTarget")) {
+        return self.impl.textureLostTarget(texture);
+    } else {
+        return false;
+    }
+}
+
 /// Whether the backend can read back a rectangle of the current render target — see
 /// `readPixels`. Optional: a backend that cannot simply lacks the decl.
 pub const support_read_pixels = @hasDecl(Implementation, "readPixels");

@@ -168,6 +168,13 @@ pub fn renderTriangles(triangles: Triangles, tex: ?Texture) Backend.GenericError
         }
     }
 
+    if (tex != null and tex.?.lost()) {
+        dvui.log.err("Texture lost, area marked in magenta, see Texture.lost()", .{});
+        for (triangles.vertexes) |*v| {
+            v.col = .magenta;
+        }
+    }
+
     cw.render_stats.draw_calls += 1;
     cw.render_stats.vertices +|= @intCast(triangles.vertexes.len);
     cw.render_stats.triangles +|= @intCast(triangles.indices.len / 3);
