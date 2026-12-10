@@ -1758,8 +1758,8 @@ fn createTexture(
         .format = options.format,
         .color_space = options.resolveColorSpace(),
         .interpolation = options.interpolation,
-        .wrap_u = .clamp,
-        .wrap_v = .clamp,
+        .wrap_u = options.wrap_u,
+        .wrap_v = options.wrap_v,
     };
 }
 
