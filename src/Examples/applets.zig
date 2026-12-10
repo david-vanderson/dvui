@@ -293,7 +293,7 @@ pub fn texture() void {
     };
 
     if (clear) tex.clear();
-    if (destroy) {
+    if (destroy or tex.lost()) {
         // only need to dataRemove because that will run our deinit func appletTargetDestroy()
         dvui.dataRemove(null, hbox.data().id, "tex");
     }
@@ -397,6 +397,8 @@ pub fn textureSubRect() void {
         break :blk dvui.dataGetPtr(null, uniqueId, "tex", dvui.Texture).?;
     };
 
+    if (tex.lost()) dvui.dataRemove(null, uniqueId, "tex");
+
     {
         var hbox = dvui.box(@src(), .{ .dir = .horizontal }, .{});
         defer hbox.deinit();
@@ -492,7 +494,7 @@ pub fn uvRect() void {
         break :blk dvui.dataGetPtr(null, uniqueId, "texture", dvui.Texture).?;
     };
 
-    if (wrapu.* != tex.wrap_u or wrapv.* != tex.wrap_v) {
+    if (tex.lost() or wrapu.* != tex.wrap_u or wrapv.* != tex.wrap_v) {
         dvui.Texture.destroyLater(tex.*);
         tex.* = dvui.Texture.create(pixels, .{ .width = 2, .height = 2, .interpolation = .nearest, .wrap_u = wrapu.*, .wrap_v = wrapv.* }) catch @panic("couldn't make texture");
     }

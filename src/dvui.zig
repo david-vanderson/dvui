@@ -169,7 +169,13 @@ pub const textureDestroyLater = Texture.destroyLater;
 ///
 /// Only valid between `Window.begin`and `Window.end`.
 pub fn textureGetCached(key: Texture.Cache.Key) ?Texture {
-    return currentWindow().texture_cache.get(key);
+    if (currentWindow().texture_cache.get(key)) |t| {
+        if (t.lost()) return null;
+
+        return t;
+    }
+
+    return null;
 }
 
 /// See `Texture.Cache.add`

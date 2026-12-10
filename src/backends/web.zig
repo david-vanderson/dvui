@@ -155,7 +155,9 @@ pub const wasm = if (!builtin.is_test) struct {
     pub fn wasm_textureRead(_: u32, _: [*]u8, _: u32, _: u32) void {}
     pub fn wasm_renderTarget(_: u32) void {}
     pub fn wasm_textureDestroy(_: u32) void {}
-    pub fn wasm_textureLost(_: u32) u8 {}
+    pub fn wasm_textureLost(_: u32) u8 {
+        return 0;
+    }
     pub fn wasm_renderGeometry(_: u32, _: [*]const u8, _: usize, _: [*]const u8, _: usize, _: u8, _: u8, _: u8, _: u8, _: u8, _: i32, _: i32, _: i32, _: i32) void {}
 
     pub fn wasm_cursor(_: [*]const u8, _: usize) void {}

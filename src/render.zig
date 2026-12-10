@@ -169,7 +169,7 @@ pub fn renderTriangles(triangles: Triangles, tex: ?Texture) Backend.GenericError
     }
 
     if (tex != null and tex.?.lost()) {
-        dvui.log.err("Texture lost, area marked in magenta, see Texture.lost()", .{});
+        dvui.log.warn("Texture lost, area marked in magenta, see Texture.lost()", .{});
         for (triangles.vertexes) |*v| {
             v.col = .magenta;
         }
