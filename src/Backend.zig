@@ -124,6 +124,13 @@ pub fn textureUpdateSubRect(self: Backend, texture: dvui.Texture, pixels: [*]con
     }
 }
 
+/// See `dvui.Texture.updatePlanar`.
+pub fn textureUpdatePlanar(self: Backend, texture: dvui.Texture, planes: []const dvui.Texture.PlaneUpdate) TextureError!void {
+    if (comptime !@hasDecl(Implementation, "textureUpdatePlanar")) return TextureError.NotImplemented else {
+        return self.impl.textureUpdatePlanar(texture, planes);
+    }
+}
+
 /// Destroy `texture` made with `textureCreate`. After this call, this texture
 /// pointer will not be used by dvui.
 pub fn textureDestroy(self: Backend, texture: dvui.Texture) void {

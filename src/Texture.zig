@@ -429,6 +429,10 @@ pub fn cast(t: Target) Texture {
 
 /// Update a texture that was created with `textureCreate`.
 ///
+/// The pixel data is assumed to be packed (i.e. the row stride is equal to the
+/// width multiplied by the number of bytes per pixel). If the pixel format
+/// contains multiple planes, they are assumed to be tightly packed in `pma`.
+///
 /// If the backend does not support updating textures, it will be destroyed and
 /// recreated, changing the pointer inside tex.
 ///
@@ -456,8 +460,13 @@ pub fn update(tex: *Texture, pma: []const Color.PMA) !void {
 }
 
 /// Update a sub-rectangle of a texture from raw PMA pixel data.
+///
 /// The full pixel buffer must be passed (same as for `update`); only the
 /// rows/columns within the given rect will be uploaded.
+///
+/// The pixel data is assumed to be packed (i.e. the row stride is equal to the
+/// width multiplied by the number of bytes per pixel). If the pixel format
+/// contains multiple planes, they are assumed to be tightly packed in `pma`.
 ///
 /// Falls back to a full `update` if the backend does not support sub-rect
 /// updates.
@@ -473,6 +482,26 @@ pub fn updateSubRect(tex: *Texture, pma: [*]const u8, x: u32, y: u32, w: u32, h:
             return err;
         }
     };
+}
+
+pub const PlaneUpdate = struct {
+    /// Raw pixel data in the appropriate format for this plane.
+    pixels: [*]const u8,
+    /// Number of bytes between each row of pixel data.
+    stride: u32,
+};
+
+/// Update a texture that was created with `textureCreate`.
+///
+/// Each plane of the texture (based on its pixel format) is given separately,
+/// and therefore need not be packed together in memory. Each plane may specify
+/// an arbitrary pitch, so, unlike `update`, rows are not required to be tightly
+/// packed.
+///
+/// This function is valid even for pixel formats containing a single plane, for
+/// which it may be useful if pixel rows are not tightly packed in memory.
+pub fn updatePlanar(tex: *Texture, planes: []const PlaneUpdate) !void {
+    try dvui.currentWindow().backend.textureUpdatePlanar(tex.*, planes);
 }
 
 /// Read pixels from texture created with `textureCreateTarget`.

@@ -1,4 +1,5 @@
 const std = @import("std");
+const assert = std.debug.assert;
 const builtin = @import("builtin");
 const dvui = @import("dvui");
 
@@ -1446,6 +1447,73 @@ pub fn textureUpdateSubRect(_: *SDLBackend, texture: dvui.Texture, pixels: [*]co
         .w = @intCast(w),
         .h = @intCast(h),
     }, pixels);
+}
+
+pub fn textureUpdatePlanar(_: *SDLBackend, texture: dvui.Texture, planes: []const dvui.Texture.PlaneUpdate) !void {
+    switch (texture.format) {
+        .rgba_32,
+        .argb_32,
+        .bgra_32,
+        .abgr_32,
+        .rgbx_32,
+        .xrgb_32,
+        .bgrx_32,
+        .xbgr_32,
+        .rgba_8_8_8_8,
+        .argb_8_8_8_8,
+        .bgra_8_8_8_8,
+        .abgr_8_8_8_8,
+        .rgbx_8_8_8_8,
+        .xrgb_8_8_8_8,
+        .bgrx_8_8_8_8,
+        .xbgr_8_8_8_8,
+        => {
+            assert(planes.len == 1);
+            try updateSinglePlaneTexture(texture, null, .{
+                .data = planes[0].pixels,
+                .pitch = planes[0].stride,
+            });
+        },
+
+        .yuv420p,
+        .yuv422p,
+        .yuv444p,
+        => {
+            assert(planes.len == 3);
+            try updatePlanarYuvTexture(texture, null, .{
+                .data0 = planes[0].pixels,
+                .pitch0 = planes[0].stride,
+                .data1 = planes[1].pixels,
+                .pitch1 = planes[1].stride,
+                .data2 = planes[2].pixels,
+                .pitch2 = planes[2].stride,
+            });
+        },
+
+        .yuyv422,
+        .yvyu422,
+        .uyvy422,
+        .vyuy422,
+        => {
+            assert(planes.len == 1);
+            try updateSinglePlaneTexture(texture, null, .{
+                .data = planes[0].pixels,
+                .pitch = planes[0].stride,
+            });
+        },
+
+        .nv12,
+        .nv21,
+        => {
+            assert(planes.len == 2);
+            try updateNvTexture(texture, null, .{
+                .data0 = planes[0].pixels,
+                .pitch0 = planes[0].stride,
+                .data1 = planes[1].pixels,
+                .pitch1 = planes[1].stride,
+            });
+        },
+    }
 }
 
 fn updateTexturePacked(texture: dvui.Texture, rect: ?*const c.SDL_Rect, pixels: [*]const u8) !void {
