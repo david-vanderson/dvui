@@ -715,11 +715,15 @@ fn flushBatch() void {
     );
 }
 
-pub fn textureCreate(_: *WebBackend, pixels: [*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
-    if (options.format != .rgba_32) {
-        log.err("textureCreate currently only supports pixel format .rgba_32", .{});
+pub fn textureCreate(_: *WebBackend, maybe_pixels: ?[*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
+    if (options.format != .rgba_32 or options.resolveColorSpace() != .srgb) {
+        log.err("textureCreate currently only supports pixel format .rgba_32 with color space .srgb", .{});
         return dvui.Backend.TextureError.TextureCreate;
     }
+    const pixels = maybe_pixels orelse {
+        log.err("textureCreate currently requires `maybe_pixels != null`", .{});
+        return dvui.Backend.TextureError.TextureCreate;
+    };
 
     const wasm_interp: u8 = switch (options.interpolation) {
         .nearest => 0,
@@ -736,11 +740,12 @@ pub fn textureCreate(_: *WebBackend, pixels: [*]const u8, options: dvui.Texture.
     };
 
     const id = wasm.wasm_textureCreate(pixels, options.width, options.height, wasm_interp, wasm_wrap_u, wasm_wrap_v);
-    return dvui.Texture{
+    return .{
         .ptr = @ptrFromInt(id),
         .width = options.width,
         .height = options.height,
         .format = options.format,
+        .color_space = options.resolveColorSpace(),
         .interpolation = options.interpolation,
         .wrap_u = options.wrap_u,
         .wrap_v = options.wrap_v,
@@ -762,8 +767,8 @@ pub fn textureUpdateSubRect(_: *WebBackend, texture: dvui.Texture, pixels: [*]co
 }
 
 pub fn textureCreateTarget(_: *WebBackend, options: dvui.Texture.CreateOptions) !dvui.TextureTarget {
-    if (options.format != .rgba_32) {
-        log.err("textureCreateTarget currently only supports pixel format .rgba_32", .{});
+    if (options.format != .rgba_32 or options.resolveColorSpace() != .srgb) {
+        log.err("textureCreateTarget currently only supports pixel format .rgba_32 with color space .srgb", .{});
         return dvui.Backend.TextureError.TextureCreate;
     }
 
@@ -782,11 +787,12 @@ pub fn textureCreateTarget(_: *WebBackend, options: dvui.Texture.CreateOptions) 
     };
 
     const id = wasm.wasm_textureCreateTarget(options.width, options.height, wasm_interp, wasm_wrap_u, wasm_wrap_v);
-    return dvui.TextureTarget{
+    return .{
         .ptr = @ptrFromInt(id),
         .width = options.width,
         .height = options.height,
         .format = options.format,
+        .color_space = options.resolveColorSpace(),
         .interpolation = options.interpolation,
         .wrap_u = options.wrap_u,
         .wrap_v = options.wrap_v,

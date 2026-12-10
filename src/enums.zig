@@ -64,14 +64,46 @@ pub const TexturePixelFormat = enum {
     xrgb_8_8_8_8,
     bgrx_8_8_8_8,
     xbgr_8_8_8_8,
-    fourcc_yv12,
-    fourcc_iyuv,
-    fourcc_yuy2,
-    fourcc_uyvy,
-    fourcc_yvyu,
 
-    pub fn pitchFactor(self: TexturePixelFormat) u32 {
-        return switch (self) {
+    /// YUV format, 2x2 chroma subsampling, 3 planes (Y, Cb, Cr)
+    yuv420p,
+    /// YUV format, 2x1 chroma subsampling, 3 planes (Y, Cb, Cr)
+    yuv422p,
+    /// YUV format, no chroma subsampling, 3 planes (Y, Cb, Cr)
+    yuv444p,
+
+    /// YUV format, 2x1 chroma subsampling, single-plane packed [Y0,Cb0,Y1,Cr0,...]
+    yuyv422,
+    /// YUV format, 2x1 chroma subsampling, single-plane packed [Y0,Cr0,Y1,Cb0,...]
+    yvyu422,
+    /// YUV format, 2x1 chroma subsampling, single-plane packed [Cb0,Y0,Cr0,Y1,...]
+    uyvy422,
+    /// YUV format, 2x1 chroma subsampling, single-plane packed [Cr0,Y0,Cb0,Y1,...]
+    vyuy422,
+
+    /// YUV format, 2x1 chroma subsampling, 2 planes ([Y0,Y1,...], [Cb0,Cr0,...])
+    nv12,
+    /// YUV format, 2x1 chroma subsampling, 2 planes ([Y0,Y1,...], [Cr0,Cb0,...])
+    nv21,
+};
+
+pub const TextureColorSpace = enum {
+    /// Non-linear RGB space as defined by IEC 61966-2-1:1999.
+    srgb,
+    /// Non-linear YUV space as defined by ITU-R BT.601, with limited-range components.
+    bt601_limited,
+    /// Non-linear YUV space as defined by ITU-R BT.601, with full-range components.
+    bt601_full,
+    /// Non-linear YUV space as defined by ITU-R BT.709, with limited-range components.
+    bt709_limited,
+    /// Non-linear YUV space as defined by ITU-R BT.709, with full-range components.
+    bt709_full,
+
+    pub const rgb_default: TextureColorSpace = .srgb;
+    pub const yuv_default: TextureColorSpace = .bt601_limited;
+
+    pub fn default(pixel_format: TexturePixelFormat) TextureColorSpace {
+        return switch (pixel_format) {
             .rgba_32,
             .argb_32,
             .bgra_32,
@@ -88,16 +120,18 @@ pub const TexturePixelFormat = enum {
             .xrgb_8_8_8_8,
             .bgrx_8_8_8_8,
             .xbgr_8_8_8_8,
-            => 4,
+            => .rgb_default,
 
-            .fourcc_yv12,
-            .fourcc_iyuv,
-            => 1,
-
-            .fourcc_yuy2,
-            .fourcc_uyvy,
-            .fourcc_yvyu,
-            => 2,
+            .yuv420p,
+            .yuv422p,
+            .yuv444p,
+            .yuyv422,
+            .yvyu422,
+            .uyvy422,
+            .vyuy422,
+            .nv12,
+            .nv21,
+            => .yuv_default,
         };
     }
 };

@@ -353,11 +353,15 @@ pub fn drawClippedTriangles(self: *RaylibBackend, texture: ?dvui.Texture, vtx: [
     }
 }
 
-pub fn textureCreate(_: *RaylibBackend, pixels: [*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
-    if (options.format != .rgba_32) {
-        log.err("textureCreate currently only supports pixel format .rgba_32", .{});
+pub fn textureCreate(_: *RaylibBackend, maybe_pixels: ?[*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
+    if (options.format != .rgba_32 or options.resolveColorSpace() != .srgb) {
+        log.err("textureCreate currently only supports pixel format .rgba_32 with color space .srgb", .{});
         return dvui.Backend.TextureError.TextureCreate;
     }
+    const pixels = maybe_pixels orelse {
+        log.err("textureCreate currently requires `maybe_pixels != null`", .{});
+        return dvui.Backend.TextureError.TextureCreate;
+    };
 
     const texid = raylib.gl.rlLoadTexture(pixels, @intCast(options.width), @intCast(options.height), @backingInt(raylib.PixelFormat.uncompressed_r8g8b8a8), 1);
     if (texid <= 0) return dvui.Backend.TextureError.TextureCreate;
@@ -382,12 +386,21 @@ pub fn textureCreate(_: *RaylibBackend, pixels: [*]const u8, options: dvui.Textu
         .repeat => raylib.gl.rlTextureParameters(texid, raylib.gl.rl_texture_wrap_t, raylib.gl.rl_texture_wrap_repeat),
     }
 
-    return dvui.Texture{ .ptr = @ptrFromInt(texid), .width = options.width, .height = options.height, .format = options.format, .interpolation = options.interpolation, .wrap_u = options.wrap_u, .wrap_v = options.wrap_v };
+    return .{
+        .ptr = @ptrFromInt(texid),
+        .width = options.width,
+        .height = options.height,
+        .format = options.format,
+        .color_space = options.resolveColorSpace(),
+        .interpolation = options.interpolation,
+        .wrap_u = options.wrap_u,
+        .wrap_v = options.wrap_v,
+    };
 }
 
 pub fn textureCreateTarget(self: *RaylibBackend, options: dvui.Texture.CreateOptions) !dvui.TextureTarget {
-    if (options.format != .rgba_32) {
-        log.err("textureCreateTarget currently only supports pixel format .rgba_32", .{});
+    if (options.format != .rgba_32 or options.resolveColorSpace() != .srgb) {
+        log.err("textureCreateTarget currently only supports pixel format .rgba_32 with color space .srgb", .{});
         return dvui.Backend.TextureError.TextureCreate;
     }
 
@@ -432,7 +445,16 @@ pub fn textureCreateTarget(self: *RaylibBackend, options: dvui.Texture.CreateOpt
 
     try self.frame_buffers.put(self.gpa, texid, id);
 
-    const ret = dvui.TextureTarget{ .ptr = @ptrFromInt(texid), .width = options.width, .height = options.height, .format = options.format, .interpolation = options.interpolation, .wrap_u = options.wrap_u, .wrap_v = options.wrap_v };
+    const ret: dvui.TextureTarget = .{
+        .ptr = @ptrFromInt(texid),
+        .width = options.width,
+        .height = options.height,
+        .format = options.format,
+        .color_space = options.resolveColorSpace(),
+        .interpolation = options.interpolation,
+        .wrap_u = options.wrap_u,
+        .wrap_v = options.wrap_v,
+    };
     self.textureClearTarget(ret);
     return ret;
 }

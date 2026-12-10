@@ -20,6 +20,7 @@ pub const CreateOptions = extern struct {
     width: u32,
     height: u32,
     format: u8,
+    color_space: u8,
     interpolation: u8,
     wrap_u: u8,
     wrap_v: u8,
@@ -56,7 +57,7 @@ pub const RenderBridge = extern struct {
 
     texture_create: *const fn (
         ctx: ?*anyopaque,
-        pixels: [*]const u8,
+        pixels: ?[*]const u8,
         options: CreateOptions,
     ) callconv(.c) TextureDesc,
 
@@ -121,6 +122,7 @@ pub fn createOptionsFrom(options: dvui.Texture.CreateOptions) CreateOptions {
         .width = options.width,
         .height = options.height,
         .format = @backingInt(options.format),
+        .color_space = @backingInt(options.color_space),
         .interpolation = @backingInt(options.interpolation),
         .wrap_u = @backingInt(options.wrap_u),
         .wrap_v = @backingInt(options.wrap_v),

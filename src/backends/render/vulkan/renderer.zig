@@ -1108,8 +1108,9 @@ fn findEmptyTextureSlot(self: *Backend) ?TextureIdx {
     return null;
 }
 
-pub fn textureCreate(self: *Backend, pixels: [*]const u8, options: dvui.Texture.CreateOptions) TextureError!dvui.Texture {
+pub fn textureCreate(self: *Backend, maybe_pixels: ?[*]const u8, options: dvui.Texture.CreateOptions) TextureError!dvui.Texture {
     if (options.format != .rgba_32) return error.TextureCreate;
+    if (options.resolveColorSpace() != .srgb) return error.TextureCreate;
 
     const slot = self.findEmptyTextureSlot() orelse return .{
         .ptr = invalid_texture,
@@ -1121,7 +1122,7 @@ pub fn textureCreate(self: *Backend, pixels: [*]const u8, options: dvui.Texture.
         .wrap_v = options.wrap_v,
     };
     const out_tex: *Texture = &self.textures[slot];
-    const tex = self.createAndUploadTextureWithSampler(pixels, options.width, options.height, samplerSlot(options.interpolation, options.wrap_u, options.wrap_v)) catch |err| {
+    const tex = self.createAndUploadTextureWithSampler(maybe_pixels, options.width, options.height, samplerSlot(options.interpolation, options.wrap_u, options.wrap_v)) catch |err| {
         if (enable_breakpoints) @breakpoint();
         slog.err("Can't create texture: {}", .{err});
         return error.TextureCreate;
@@ -1137,6 +1138,7 @@ pub fn textureCreate(self: *Backend, pixels: [*]const u8, options: dvui.Texture.
         .width = options.width,
         .height = options.height,
         .format = options.format,
+        .color_space = options.resolveColorSpace(),
         .interpolation = options.interpolation,
         .wrap_u = options.wrap_u,
         .wrap_v = options.wrap_v,
@@ -1146,6 +1148,7 @@ pub fn textureCreate(self: *Backend, pixels: [*]const u8, options: dvui.Texture.
 pub fn textureCreateTarget(self: *Backend, options: dvui.Texture.CreateOptions) TextureError!dvui.TextureTarget {
     if (!self.frame_active) return error.BackendError;
     if (options.format != .rgba_32) return error.TextureCreate;
+    if (options.resolveColorSpace() != .srgb) return error.TextureCreate;
     const tex_slot = self.findEmptyTextureSlot() orelse return error.OutOfMemory;
 
     const dev = self.dev;
@@ -1195,6 +1198,7 @@ pub fn textureCreateTarget(self: *Backend, options: dvui.Texture.CreateOptions) 
         .width = options.width,
         .height = options.height,
         .format = options.format,
+        .color_space = options.resolveColorSpace(),
         .interpolation = options.interpolation,
         .wrap_u = options.wrap_u,
         .wrap_v = options.wrap_v,
@@ -2049,7 +2053,7 @@ pub fn createAndUploadTexture(self: *Backend, pixels: [*]const u8, width: u32, h
     return self.createAndUploadTextureWithSampler(pixels, width, height, 8 + @as(usize, @backingInt(interpolation)));
 }
 
-fn createAndUploadTextureWithSampler(self: *Backend, pixels: [*]const u8, width: u32, height: u32, sampler_slot: usize) !Texture {
+fn createAndUploadTextureWithSampler(self: *Backend, maybe_pixels: ?[*]const u8, width: u32, height: u32, sampler_slot: usize) !Texture {
     var tex = try self.createTextureWithSampler(.{
         .image_type = .@"2d",
         .format = img_format,
@@ -2067,28 +2071,29 @@ fn createAndUploadTextureWithSampler(self: *Backend, pixels: [*]const u8, width:
     }, sampler_slot);
     errdefer tex.deinit(self);
 
-    const pixel_count = try std.math.mul(usize, @as(usize, width), @as(usize, height));
-    const upload_size = try std.math.mul(usize, pixel_count, 4);
-    const img_staging = try self.stageToBuffer(.{
-        .flags = .{},
-        .size = upload_size,
-        .usage = .{ .transfer_src = true },
-        .sharing_mode = .exclusive,
-    }, pixels[0..upload_size]);
-    var staging_owned = true;
-    errdefer if (staging_owned) self.destroyAllocatedBuffer(img_staging);
+    if (maybe_pixels) |pixels| {
+        const pixel_count = try std.math.mul(usize, @as(usize, width), @as(usize, height));
+        const upload_size = try std.math.mul(usize, pixel_count, 4);
+        const img_staging = try self.stageToBuffer(.{
+            .flags = .{},
+            .size = upload_size,
+            .usage = .{ .transfer_src = true },
+            .sharing_mode = .exclusive,
+        }, pixels[0..upload_size]);
+        errdefer self.destroyAllocatedBuffer(img_staging);
 
-    // When a frame is active, reserve before transferring staging ownership so
-    // recording the upload cannot fail halfway through this texture creation.
-    if (self.frame_active)
-        try self.current_frame.staging.ensureUnusedCapacity(self.allocator, self.pending_uploads.items.len + 1);
-    try self.pending_uploads.append(self.allocator, .{
-        .image = tex.img,
-        .width = width,
-        .height = height,
-        .staging = img_staging,
-    });
-    staging_owned = false;
+        // When a frame is active, reserve before transferring staging ownership so
+        // recording the upload cannot fail halfway through this texture creation.
+        if (self.frame_active)
+            try self.current_frame.staging.ensureUnusedCapacity(self.allocator, self.pending_uploads.items.len + 1);
+        try self.pending_uploads.append(self.allocator, .{
+            .image = tex.img,
+            .width = width,
+            .height = height,
+            .staging = img_staging,
+        });
+        // No more fallible operations in this block, we just transferred ownership of `img_staging`
+    }
     tex.layout = .shader_read_only_optimal;
     if (self.frame_active) self.recordPendingUploads() catch unreachable;
     return tex;
