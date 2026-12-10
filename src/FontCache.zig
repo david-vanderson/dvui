@@ -438,7 +438,12 @@ pub const Entry = struct {
             }
         }
 
-        self.texture_atlas_cache = try backend.textureCreate(@ptrCast(pixels.ptr), .{ .width = @trunc(s.w), .height = @trunc(s.h) });
+        self.texture_atlas_cache = try backend.textureCreate(@ptrCast(pixels.ptr), .{
+            .width = @trunc(s.w),
+            .height = @trunc(s.h),
+            .format = .rgba_32,
+            .color_space = .srgb,
+        });
         return self.texture_atlas_cache.?;
     }
 

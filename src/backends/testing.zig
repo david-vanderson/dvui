@@ -106,6 +106,7 @@ pub fn textureCreate(self: *TestingBackend, pixels: [*]const u8, options: dvui.T
         .height = options.height,
         .ptr = new_pixels.ptr,
         .format = options.format,
+        .color_space = options.resolveColorSpace(),
         .interpolation = options.interpolation,
         .wrap_u = options.wrap_u,
         .wrap_v = options.wrap_v,

@@ -4,6 +4,7 @@ ptr: *anyopaque,
 width: u32,
 height: u32,
 format: TexturePixelFormat,
+color_space: TextureColorSpace,
 interpolation: TextureInterpolation,
 wrap_u: dvui.enums.TextureWrap,
 wrap_v: dvui.enums.TextureWrap,
@@ -14,9 +15,15 @@ pub const CreateOptions = struct {
     width: u32,
     height: u32,
     format: TexturePixelFormat = .rgba_32,
+    /// `null` means to use `TextureColorSpace.default(format)`.
+    color_space: ?TextureColorSpace = null,
     interpolation: TextureInterpolation = .linear,
     wrap_u: dvui.enums.TextureWrap = .clamp,
     wrap_v: dvui.enums.TextureWrap = .clamp,
+
+    pub fn resolveColorSpace(opts: CreateOptions) TextureColorSpace {
+        return opts.color_space orelse .default(opts.format);
+    }
 };
 
 /// A texture held by the backend that can be drawn onto.  See `dvui.Picture`.
@@ -25,6 +32,7 @@ pub const Target = struct {
     width: u32,
     height: u32,
     format: TexturePixelFormat,
+    color_space: TextureColorSpace,
     interpolation: TextureInterpolation,
     wrap_u: dvui.enums.TextureWrap,
     wrap_v: dvui.enums.TextureWrap,
@@ -67,7 +75,16 @@ pub const Target = struct {
     }
 
     pub fn cast(t: Texture) Target {
-        return .{ .ptr = t.ptr, .width = t.width, .height = t.height, .format = t.format, .interpolation = t.interpolation, .wrap_u = t.wrap_u, .wrap_v = t.wrap_v };
+        return .{
+            .ptr = t.ptr,
+            .width = t.width,
+            .height = t.height,
+            .format = t.format,
+            .color_space = t.color_space,
+            .interpolation = t.interpolation,
+            .wrap_u = t.wrap_u,
+            .wrap_v = t.wrap_v,
+        };
     }
 };
 
@@ -398,7 +415,16 @@ pub fn create(pixels: []const Color.PMA, options: CreateOptions) TextureError!Te
 }
 
 pub fn cast(t: Target) Texture {
-    return .{ .ptr = t.ptr, .width = t.width, .height = t.height, .format = t.format, .interpolation = t.interpolation, .wrap_u = t.wrap_u, .wrap_v = t.wrap_v };
+    return .{
+        .ptr = t.ptr,
+        .width = t.width,
+        .height = t.height,
+        .format = t.format,
+        .color_space = t.color_space,
+        .interpolation = t.interpolation,
+        .wrap_u = t.wrap_u,
+        .wrap_v = t.wrap_v,
+    };
 }
 
 /// Update a texture that was created with `textureCreate`.
@@ -412,7 +438,15 @@ pub fn update(tex: *Texture, pma: []const Color.PMA) !void {
     dvui.currentWindow().backend.textureUpdate(tex.*, @ptrCast(pma.ptr)) catch |err| {
         // texture update not supported by backend, destroy and create texture
         if (err == TextureError.NotImplemented) {
-            const new_tex = try create(pma, .{ .width = tex.width, .height = tex.height, .interpolation = tex.interpolation, .format = tex.format, .wrap_u = tex.wrap_u, .wrap_v = tex.wrap_v });
+            const new_tex = try create(pma, .{
+                .width = tex.width,
+                .height = tex.height,
+                .interpolation = tex.interpolation,
+                .format = tex.format,
+                .color_space = tex.color_space,
+                .wrap_u = tex.wrap_u,
+                .wrap_v = tex.wrap_v,
+            });
             destroyLater(tex.*);
             tex.* = new_tex;
         } else {
@@ -503,6 +537,7 @@ const Size = dvui.Size;
 const Color = dvui.Color;
 const TextureInterpolation = dvui.enums.TextureInterpolation;
 const TexturePixelFormat = dvui.enums.TexturePixelFormat;
+const TextureColorSpace = dvui.enums.TextureColorSpace;
 
 const TextureError = dvui.Backend.TextureError;
 const StbImageError = dvui.StbImageError;

@@ -1412,6 +1412,16 @@ pub fn pixelFormatToSdl(format: dvui.enums.TexturePixelFormat) ?u32 {
     };
 }
 
+fn colorSpaceToSdl(color_space: dvui.enums.TextureColorSpace) ?u32 {
+    return switch (color_space) {
+        .srgb => c.SDL_COLORSPACE_SRGB,
+        .bt601_limited => c.SDL_COLORSPACE_BT601_LIMITED,
+        .bt601_full => c.SDL_COLORSPACE_BT601_FULL,
+        .bt709_limited => c.SDL_COLORSPACE_BT709_LIMITED,
+        .bt709_full => c.SDL_COLORSPACE_BT709_FULL,
+    };
+}
+
 pub fn textureCreate(self: *SDLBackend, pixels: [*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
     if (!sdl3) switch (options.interpolation) {
         .nearest => _ = c.SDL_SetHint(c.SDL_HINT_RENDER_SCALE_QUALITY, "nearest"),
@@ -1443,6 +1453,21 @@ pub fn textureCreate(self: *SDLBackend, pixels: [*]const u8, options: dvui.Textu
 
     defer if (sdl3) c.SDL_DestroySurface(surface) else c.SDL_FreeSurface(surface);
 
+    if (sdl3) {
+        const sdl_color_space = colorSpaceToSdl(options.resolveColorSpace()) orelse {
+            log.err("color space {} not supported", .{options.resolveColorSpace()});
+            return dvui.Backend.TextureError.NotImplemented;
+        };
+        if (!c.SDL_SetSurfaceColorspace(surface, sdl_color_space)) {
+            return logErr("SDL_SetSurfaceColorspace in textureCreate");
+        }
+    } else {
+        if (options.resolveColorSpace() != dvui.enums.TextureColorSpace.default(options.format)) {
+            log.err("color space {} not supported for pixel format {}", .{ options.resolveColorSpace(), options.format });
+            return dvui.Backend.TextureError.NotImplemented;
+        }
+    }
+
     const texture = c.SDL_CreateTextureFromSurface(self.renderer, surface) orelse return logErr("SDL_CreateTextureFromSurface in textureCreate");
     errdefer c.SDL_DestroyTexture(texture);
 
@@ -1453,7 +1478,16 @@ pub fn textureCreate(self: *SDLBackend, pixels: [*]const u8, options: dvui.Textu
 
     const pma_blend = c.SDL_ComposeCustomBlendMode(c.SDL_BLENDFACTOR_ONE, c.SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, c.SDL_BLENDOPERATION_ADD, c.SDL_BLENDFACTOR_ONE, c.SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, c.SDL_BLENDOPERATION_ADD);
     try toErr(c.SDL_SetTextureBlendMode(texture, pma_blend), "SDL_SetTextureBlendMode in textureCreate");
-    return dvui.Texture{ .ptr = texture, .width = options.width, .height = options.height, .format = options.format, .interpolation = options.interpolation, .wrap_u = options.wrap_u, .wrap_v = options.wrap_v };
+    return .{
+        .ptr = texture,
+        .width = options.width,
+        .height = options.height,
+        .format = options.format,
+        .color_space = options.resolveColorSpace(),
+        .interpolation = options.interpolation,
+        .wrap_u = options.wrap_u,
+        .wrap_v = options.wrap_v,
+    };
 }
 
 pub fn textureUpdate(_: *SDLBackend, texture: dvui.Texture, pixels: [*]const u8) !void {
@@ -1487,13 +1521,51 @@ pub fn textureCreateTarget(self: *SDLBackend, options: dvui.Texture.CreateOption
         return dvui.Backend.TextureError.NotImplemented;
     };
 
-    const texture = c.SDL_CreateTexture(
-        self.renderer,
-        if (comptime sdl3) @as(c.SDL_PixelFormat, @intCast(sdl_format)) else sdl_format,
-        c.SDL_TEXTUREACCESS_TARGET,
-        @intCast(options.width),
-        @intCast(options.height),
-    ) orelse return logErr("SDL_CreateTexture in textureCreateTarget");
+    const texture = if (sdl3) texture: {
+        const sdl_color_space = colorSpaceToSdl(options.resolveColorSpace()) orelse {
+            log.err("color space {} not supported", .{options.resolveColorSpace()});
+            return dvui.Backend.TextureError.NotImplemented;
+        };
+        const props = c.SDL_CreateProperties();
+        defer c.SDL_DestroyProperties(props);
+        try toErr(
+            c.SDL_SetNumberProperty(props, c.SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, @intCast(sdl_format)),
+            "SDL_SetNumberProperty(SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER)",
+        );
+        try toErr(
+            c.SDL_SetNumberProperty(props, c.SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER, @intCast(sdl_color_space)),
+            "SDL_SetNumberProperty(SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER)",
+        );
+        try toErr(
+            c.SDL_SetNumberProperty(props, c.SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, c.SDL_TEXTUREACCESS_TARGET),
+            "SDL_SetNumberProperty(SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER)",
+        );
+        try toErr(
+            c.SDL_SetNumberProperty(props, c.SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, @intCast(options.width)),
+            "SDL_SetNumberProperty(SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER)",
+        );
+        try toErr(
+            c.SDL_SetNumberProperty(props, c.SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, @intCast(options.height)),
+            "SDL_SetNumberProperty(SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER)",
+        );
+        break :texture c.SDL_CreateTextureWithProperties(self.renderer, props) orelse {
+            return logErr("SDL_CreateTextureWithProperties in textureCreateTarget");
+        };
+    } else texture: {
+        if (options.resolveColorSpace() != dvui.enums.TextureColorSpace.default(options.format)) {
+            log.err("color space {} not supported for pixel format {}", .{ options.resolveColorSpace(), options.format });
+            return dvui.Backend.TextureError.NotImplemented;
+        }
+        break :texture c.SDL_CreateTexture(
+            self.renderer,
+            sdl_format,
+            c.SDL_TEXTUREACCESS_TARGET,
+            @intCast(options.width),
+            @intCast(options.height),
+        ) orelse {
+            return logErr("SDL_CreateTexture in textureCreateTarget");
+        };
+    };
     errdefer c.SDL_DestroyTexture(texture);
 
     if (sdl3) try toErr(switch (options.interpolation) {
@@ -1508,7 +1580,16 @@ pub fn textureCreateTarget(self: *SDLBackend, options: dvui.Texture.CreateOption
     );
     //try toErr(c.SDL_SetTextureBlendMode(texture, c.SDL_BLENDMODE_BLEND), "SDL_SetTextureBlendMode in textureCreateTarget",);
 
-    const tex = dvui.TextureTarget{ .ptr = texture, .width = options.width, .height = options.height, .format = options.format, .interpolation = options.interpolation, .wrap_u = .clamp, .wrap_v = .clamp };
+    const tex: dvui.TextureTarget = .{
+        .ptr = texture,
+        .width = options.width,
+        .height = options.height,
+        .format = options.format,
+        .color_space = options.resolveColorSpace(),
+        .interpolation = options.interpolation,
+        .wrap_u = .clamp,
+        .wrap_v = .clamp,
+    };
     self.textureClearTarget(tex);
     return tex;
 }

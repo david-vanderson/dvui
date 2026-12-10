@@ -102,6 +102,51 @@ pub const TexturePixelFormat = enum {
     }
 };
 
+pub const TextureColorSpace = enum {
+    /// Non-linear RGB space as defined by IEC 61966-2-1:1999.
+    srgb,
+    /// Non-linear YUV space as defined by ITU-R BT.601, with limited-range components.
+    bt601_limited,
+    /// Non-linear YUV space as defined by ITU-R BT.601, with full-range components.
+    bt601_full,
+    /// Non-linear YUV space as defined by ITU-R BT.709, with limited-range components.
+    bt709_limited,
+    /// Non-linear YUV space as defined by ITU-R BT.709, with full-range components.
+    bt709_full,
+
+    pub const rgb_default: TextureColorSpace = .srgb;
+    pub const yuv_default: TextureColorSpace = .bt601_limited;
+
+    pub fn default(pixel_format: TexturePixelFormat) TextureColorSpace {
+        return switch (pixel_format) {
+            .rgba_32,
+            .argb_32,
+            .bgra_32,
+            .abgr_32,
+            .rgbx_32,
+            .xrgb_32,
+            .bgrx_32,
+            .xbgr_32,
+            .rgba_8_8_8_8,
+            .argb_8_8_8_8,
+            .bgra_8_8_8_8,
+            .abgr_8_8_8_8,
+            .rgbx_8_8_8_8,
+            .xrgb_8_8_8_8,
+            .bgrx_8_8_8_8,
+            .xbgr_8_8_8_8,
+            => .rgb_default,
+
+            .fourcc_yv12,
+            .fourcc_iyuv,
+            .fourcc_yuy2,
+            .fourcc_uyvy,
+            .fourcc_yvyu,
+            => .yuv_default,
+        };
+    }
+};
+
 pub const Button = enum {
     // used for mouse motion/wheel/position events, but never for press/release
     none,

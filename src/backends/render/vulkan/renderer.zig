@@ -1110,6 +1110,7 @@ fn findEmptyTextureSlot(self: *Backend) ?TextureIdx {
 
 pub fn textureCreate(self: *Backend, pixels: [*]const u8, options: dvui.Texture.CreateOptions) TextureError!dvui.Texture {
     if (options.format != .rgba_32) return error.TextureCreate;
+    if (options.resolveColorSpace() != .srgb) return error.TextureCreate;
 
     const slot = self.findEmptyTextureSlot() orelse return .{
         .ptr = invalid_texture,
@@ -1137,6 +1138,7 @@ pub fn textureCreate(self: *Backend, pixels: [*]const u8, options: dvui.Texture.
         .width = options.width,
         .height = options.height,
         .format = options.format,
+        .color_space = options.resolveColorSpace(),
         .interpolation = options.interpolation,
         .wrap_u = options.wrap_u,
         .wrap_v = options.wrap_v,
@@ -1146,6 +1148,7 @@ pub fn textureCreate(self: *Backend, pixels: [*]const u8, options: dvui.Texture.
 pub fn textureCreateTarget(self: *Backend, options: dvui.Texture.CreateOptions) TextureError!dvui.TextureTarget {
     if (!self.frame_active) return error.BackendError;
     if (options.format != .rgba_32) return error.TextureCreate;
+    if (options.resolveColorSpace() != .srgb) return error.TextureCreate;
     const tex_slot = self.findEmptyTextureSlot() orelse return error.OutOfMemory;
 
     const dev = self.dev;
@@ -1195,6 +1198,7 @@ pub fn textureCreateTarget(self: *Backend, options: dvui.Texture.CreateOptions) 
         .width = options.width,
         .height = options.height,
         .format = options.format,
+        .color_space = options.resolveColorSpace(),
         .interpolation = options.interpolation,
         .wrap_u = options.wrap_u,
         .wrap_v = options.wrap_v,

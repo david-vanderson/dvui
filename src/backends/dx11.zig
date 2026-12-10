@@ -648,8 +648,8 @@ fn createBuffer(state: *WindowState, bind_type: anytype, comptime InitialType: t
 
 // ############ Satisfy DVUI interfaces ############
 pub fn textureCreate(self: Context, pixels: [*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
-    if (options.format != .rgba_32) {
-        log.err("textureCreate currently only supports pixel format .rgba_32", .{});
+    if (options.format != .rgba_32 or options.resolveColorSpace() != .srgb) {
+        log.err("textureCreate currently only supports pixel format .rgba_32 with color space .srgb", .{});
         return dvui.Backend.TextureError.TextureCreate;
     }
 
@@ -684,11 +684,12 @@ pub fn textureCreate(self: Context, pixels: [*]const u8, options: dvui.Texture.C
 
     log.debug("created texture @0x{x}", .{@intFromPtr(texture)});
 
-    return dvui.Texture{
+    return .{
         .ptr = texture,
         .width = options.width,
         .height = options.height,
         .format = options.format,
+        .color_space = options.resolveColorSpace(),
         .interpolation = options.interpolation,
         .wrap_u = options.wrap_u,
         .wrap_v = options.wrap_v,
@@ -715,8 +716,8 @@ pub fn textureUpdate(
 }
 
 pub fn textureCreateTarget(self: Context, options: dvui.Texture.CreateOptions) !dvui.TextureTarget {
-    if (options.format != .rgba_32) {
-        log.err("textureCreateTarget currently only supports pixel format .rgba_32", .{});
+    if (options.format != .rgba_32 or options.resolveColorSpace() != .srgb) {
+        log.err("textureCreateTarget currently only supports pixel format .rgba_32 with color space .srgb", .{});
         return dvui.Backend.TextureError.TextureCreate;
     }
 
@@ -744,11 +745,12 @@ pub fn textureCreateTarget(self: Context, options: dvui.Texture.CreateOptions) !
     ) catch return dvui.Backend.TextureError.TextureCreate;
     errdefer _ = texture.IUnknown.Release();
 
-    return dvui.TextureTarget{
+    return .{
         .ptr = @ptrCast(texture),
         .width = options.width,
         .height = options.height,
         .format = options.format,
+        .color_space = options.resolveColorSpace(),
         .interpolation = options.interpolation,
         .wrap_u = options.wrap_u,
         .wrap_v = options.wrap_v,
