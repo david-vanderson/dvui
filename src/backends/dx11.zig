@@ -647,7 +647,7 @@ fn createBuffer(state: *WindowState, bind_type: anytype, comptime InitialType: t
 }
 
 // ############ Satisfy DVUI interfaces ############
-pub fn textureCreate(self: Context, pixels: [*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
+pub fn textureCreate(self: Context, maybe_pixels: ?[*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
     if (options.format != .rgba_32 or options.resolveColorSpace() != .srgb) {
         log.err("textureCreate currently only supports pixel format .rgba_32 with color space .srgb", .{});
         return dvui.Backend.TextureError.TextureCreate;
@@ -672,12 +672,16 @@ pub fn textureCreate(self: Context, pixels: [*]const u8, options: dvui.Texture.C
         .MiscFlags = .{},
     };
 
-    var resource_data = std.mem.zeroes(win32.D3D11_SUBRESOURCE_DATA);
-    resource_data.pSysMem = pixels;
-    resource_data.SysMemPitch = options.width * 4; // 4 byte per pixel (RGBA)
+    var resource_data_buf = std.mem.zeroes(win32.D3D11_SUBRESOURCE_DATA);
+    const resource_data: ?*win32.D3D11_SUBRESOURCE_DATA = rd: {
+        const pixels = maybe_pixels orelse break :rd null;
+        resource_data_buf.pSysMem = pixels;
+        resource_data_buf.SysMemPitch = options.width * 4; // 4 byte per pixel (RGBA)
+        break :rd &resource_data_buf;
+    };
 
     resToErr(
-        state.device.CreateTexture2D(&tex_desc, &resource_data, &texture),
+        state.device.CreateTexture2D(&tex_desc, resource_data, &texture),
         "CreateTexture2D in textureCreate",
     ) catch return dvui.Backend.TextureError.TextureCreate;
     errdefer _ = texture.IUnknown.Release();

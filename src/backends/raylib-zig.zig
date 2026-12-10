@@ -353,11 +353,15 @@ pub fn drawClippedTriangles(self: *RaylibBackend, texture: ?dvui.Texture, vtx: [
     }
 }
 
-pub fn textureCreate(_: *RaylibBackend, pixels: [*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
+pub fn textureCreate(_: *RaylibBackend, maybe_pixels: ?[*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
     if (options.format != .rgba_32 or options.resolveColorSpace() != .srgb) {
         log.err("textureCreate currently only supports pixel format .rgba_32 with color space .srgb", .{});
         return dvui.Backend.TextureError.TextureCreate;
     }
+    const pixels = maybe_pixels orelse {
+        log.err("textureCreate currently requires `maybe_pixels != null`", .{});
+        return dvui.Backend.TextureError.TextureCreate;
+    };
 
     const texid = raylib.gl.rlLoadTexture(pixels, @intCast(options.width), @intCast(options.height), @backingInt(raylib.PixelFormat.uncompressed_r8g8b8a8), 1);
     if (texid <= 0) return dvui.Backend.TextureError.TextureCreate;

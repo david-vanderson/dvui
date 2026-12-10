@@ -99,8 +99,11 @@ pub fn drawClippedTriangles(_: *TestingBackend, _: ?dvui.Texture, _: []const dvu
 
 /// Create a texture from the given pixels in RGBA.  The returned
 /// pointer is what will later be passed to drawClippedTriangles.
-pub fn textureCreate(self: *TestingBackend, pixels: [*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
-    const new_pixels = self.allocator.dupe(u8, pixels[0 .. options.width * options.height * 4]) catch @panic("Couldn't create texture: OOM");
+pub fn textureCreate(self: *TestingBackend, maybe_pixels: ?[*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
+    const new_pixels: []u8 = if (maybe_pixels) |pixels|
+        self.allocator.dupe(u8, pixels[0 .. options.width * options.height * 4]) catch @panic("Couldn't create texture: OOM")
+    else
+        self.allocator.alloc(u8, options.width * options.height * 4) catch @panic("Couldn't create texture: OOM");
     return .{
         .width = options.width,
         .height = options.height,

@@ -91,9 +91,9 @@ pub fn drawClippedTriangles(_: *ProxyBackend, texture: ?dvui.Texture, vtx: []con
     }
 }
 
-pub fn textureCreate(_: *ProxyBackend, pixels: [*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
+pub fn textureCreate(_: *ProxyBackend, maybe_pixels: ?[*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
     const b = proxy_bridge.bridge orelse return error.TextureCreate;
-    const desc = b.texture_create(bridgeCtx(b), pixels, proxy_bridge.createOptionsFrom(options));
+    const desc = b.texture_create(bridgeCtx(b), maybe_pixels, proxy_bridge.createOptionsFrom(options));
     return proxy_bridge.textureFromDesc(desc) catch error.TextureCreate;
 }
 

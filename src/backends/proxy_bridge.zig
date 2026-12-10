@@ -57,7 +57,7 @@ pub const RenderBridge = extern struct {
 
     texture_create: *const fn (
         ctx: ?*anyopaque,
-        pixels: [*]const u8,
+        pixels: ?[*]const u8,
         options: CreateOptions,
     ) callconv(.c) TextureDesc,
 

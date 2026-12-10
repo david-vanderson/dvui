@@ -715,11 +715,15 @@ fn flushBatch() void {
     );
 }
 
-pub fn textureCreate(_: *WebBackend, pixels: [*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
+pub fn textureCreate(_: *WebBackend, maybe_pixels: ?[*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
     if (options.format != .rgba_32 or options.resolveColorSpace() != .srgb) {
         log.err("textureCreate currently only supports pixel format .rgba_32 with color space .srgb", .{});
         return dvui.Backend.TextureError.TextureCreate;
     }
+    const pixels = maybe_pixels orelse {
+        log.err("textureCreate currently requires `maybe_pixels != null`", .{});
+        return dvui.Backend.TextureError.TextureCreate;
+    };
 
     const wasm_interp: u8 = switch (options.interpolation) {
         .nearest => 0,

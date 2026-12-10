@@ -405,13 +405,19 @@ pub fn fromPixelsPMA(pma: []const Color.PMA, width: u32, height: u32, interpolat
 ///
 /// Remember to destroy the texture at some point, see `destroyLater`.
 ///
+/// If `maybe_pixels` is non-`null`, it specifies the intial contents of the
+/// texture, in the same format as is expected by `Texture.update`. Otherwise,
+/// the initial contents of the texture are unspecified.
+///
 /// Only valid between `Window.begin` and `Window.end`.
-pub fn create(pixels: []const Color.PMA, options: CreateOptions) TextureError!Texture {
-    if (pixels.len != options.width * options.height) {
-        dvui.log.err("Texture was created with an incorrect amount of pixels, expected {d} but got {d} (w: {d}, h: {d})", .{ pixels.len, options.width * options.height, options.width, options.height });
+pub fn create(maybe_pixels: ?[]const Color.PMA, options: CreateOptions) TextureError!Texture {
+    if (maybe_pixels) |pixels| {
+        if (pixels.len != options.width * options.height) {
+            dvui.log.err("Texture was created with an incorrect amount of pixels, expected {d} but got {d} (w: {d}, h: {d})", .{ pixels.len, options.width * options.height, options.width, options.height });
+        }
     }
     dvui.currentWindow().render_stats.textures_created += 1;
-    return dvui.currentWindow().backend.textureCreate(@ptrCast(pixels.ptr), options);
+    return dvui.currentWindow().backend.textureCreate(@ptrCast(maybe_pixels), options);
 }
 
 pub fn cast(t: Target) Texture {

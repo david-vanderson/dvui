@@ -698,8 +698,8 @@ pub fn drawClippedTriangles(self: *@This(), size: dvui.Size.Physical, texture: ?
     if (self.frame_active) try self.renderer.drawClippedTriangles(size, texture, vertices, indices, clip);
 }
 
-pub fn textureCreate(self: *@This(), pixels: [*]const u8, options: dvui.Texture.CreateOptions) dvui.Backend.TextureError!dvui.Texture {
-    return self.renderer.textureCreate(pixels, options);
+pub fn textureCreate(self: *@This(), maybe_pixels: ?[*]const u8, options: dvui.Texture.CreateOptions) dvui.Backend.TextureError!dvui.Texture {
+    return self.renderer.textureCreate(maybe_pixels, options);
 }
 
 pub fn textureDestroy(self: *@This(), texture: dvui.Texture) void {

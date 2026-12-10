@@ -1429,10 +1429,10 @@ fn colorSpaceToSdl(color_space: dvui.enums.TextureColorSpace) ?u32 {
     };
 }
 
-pub fn textureCreate(self: *SDLBackend, pixels: [*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
+pub fn textureCreate(self: *SDLBackend, maybe_pixels: ?[*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
     const texture = try self.createTexture(options, c.SDL_TEXTUREACCESS_STATIC);
     errdefer self.textureDestroy(texture);
-    try updateTexturePacked(texture, null, pixels);
+    if (maybe_pixels) |pixels| try updateTexturePacked(texture, null, pixels);
     return texture;
 }
 

@@ -219,9 +219,9 @@ pub fn drawClippedTriangles(self: *@This(), physical_size: dvui.Size.Physical, m
     }
 }
 
-pub fn textureCreate(_: *@This(), pixels: [*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
+pub fn textureCreate(_: *@This(), maybe_pixels: ?[*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
     return .{
-        .ptr = @ptrFromInt(try createTexture(pixels, options)),
+        .ptr = @ptrFromInt(try createTexture(maybe_pixels, options)),
         .width = options.width,
         .height = options.height,
         .format = options.format,

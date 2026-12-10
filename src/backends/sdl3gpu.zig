@@ -1340,7 +1340,7 @@ pub fn createTextureTransferBuffer(self: *SDLBackend) !void {
     log.info("Transfer buffer created: {} bytes", .{self.texture_transfer_buffer_size});
 }
 
-pub fn textureCreate(self: *SDLBackend, pixels: [*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
+pub fn textureCreate(self: *SDLBackend, maybe_pixels: ?[*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
     if (options.format != .rgba_32 or options.resolveColorSpace() != .srgb) {
         log.err("textureCreate currently only supports pixel format .rgba_32 with color space .srgb", .{});
         return dvui.Backend.TextureError.TextureCreate;
@@ -1367,20 +1367,21 @@ pub fn textureCreate(self: *SDLBackend, pixels: [*]const u8, options: dvui.Textu
     errdefer c.SDL_ReleaseGPUTexture(self.device, texture);
 
     // 4. Upload to GP   // 3. Map and copy pixel data to shared transfer buffer
-    const mapped = c.SDL_MapGPUTransferBuffer(
-        self.device,
-        self.texture_transfer_buffer,
-        false,
-    ) orelse {
-        log.err("Failed to map transfer buffer: {s}", .{c.SDL_GetError()});
-        return error.TextureCreate;
-    };
-
-    @memcpy(
-        @as([*]u8, @ptrCast(mapped))[0 .. options.width * options.height * 4],
-        pixels[0 .. options.width * options.height * 4],
-    );
-    c.SDL_UnmapGPUTransferBuffer(self.device, self.texture_transfer_buffer);
+    if (maybe_pixels) |pixels| {
+        const mapped = c.SDL_MapGPUTransferBuffer(
+            self.device,
+            self.texture_transfer_buffer,
+            false,
+        ) orelse {
+            log.err("Failed to map transfer buffer: {s}", .{c.SDL_GetError()});
+            return error.TextureCreate;
+        };
+        defer c.SDL_UnmapGPUTransferBuffer(self.device, self.texture_transfer_buffer);
+        @memcpy(
+            @as([*]u8, @ptrCast(mapped))[0 .. options.width * options.height * 4],
+            pixels[0 .. options.width * options.height * 4],
+        );
+    }
 
     // 4. Upload to GPU
     const cmd_buffer = c.SDL_AcquireGPUCommandBuffer(self.device) orelse {
