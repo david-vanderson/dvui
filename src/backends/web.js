@@ -177,7 +177,10 @@ export class Dvui {
     /** @returns {[WebGLTexture, number, number, number] | null} */
     textureEntry(id) {
         if (id === 0) return null;
-        return this.textures.get(id) ?? null;
+        const entry = this.textures.get(id) ?? null;
+        if (entry === null) return null;
+        if (!this.gl.isTexture(entry[0])) return null;
+        return entry;
     }
     using_fb = false;
     /** @type {WebGLFramebuffer | null} */
@@ -566,9 +569,7 @@ export class Dvui {
             wasm_textureUpdate: (id, pixels) => {
                 const entry = this.textureEntry(id);
                 if (entry === null) {
-                    console.warn(
-                        `wasm_textureUpdate: missing texture id ${id}`,
-                    );
+                    console.warn(`wasm_textureUpdate: missing texture id ${id}`);
                     return 0;
                 }
                 const [texture, width, height, interp] = entry;
@@ -591,9 +592,7 @@ export class Dvui {
             wasm_textureUpdateSubRect: (id, pixels, x, y, w, h) => {
                 const entry = this.textureEntry(id);
                 if (entry === null) {
-                    console.warn(
-                        `wasm_textureUpdateSubRect: missing texture id ${id}`,
-                    );
+                    console.warn(`wasm_textureUpdateSubRect: missing texture id ${id}`);
                     return 0;
                 }
                 const [texture, width, height, interp] = entry;
@@ -709,9 +708,7 @@ export class Dvui {
                 //console.log("textureRead " + textureId);
                 const entry = this.textureEntry(textureId);
                 if (entry === null) {
-                    console.warn(
-                        `wasm_textureRead: missing texture id ${textureId}`,
-                    );
+                    console.warn(`wasm_textureRead: missing texture id ${textureId}`);
                     return;
                 }
                 const texture = entry[0];
@@ -772,9 +769,7 @@ export class Dvui {
 
                     const rt = this.textureEntry(id);
                     if (rt === null) {
-                        console.warn(
-                            `wasm_renderTarget: missing texture id ${id}`,
-                        );
+                        console.warn(`wasm_renderTarget: missing texture id ${id}`);
                         this.using_fb = false;
                         this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, null);
                         this.renderTargetSize = [
@@ -806,18 +801,15 @@ export class Dvui {
                 }
             },
             wasm_textureDestroy: (id) => {
-                //console.log("deleting texture " + id);
                 const entry = this.textureEntry(id);
                 if (entry === null) return;
-                if (!this.gl.isTexture(entry[0])) return;
                 this.textures.delete(id);
                 this.gl.deleteTexture(entry[0]);
             },
             wasm_textureLost: (id) => {
                 const entry = this.textureEntry(id);
                 if (entry === null) return 1;
-                if (this.gl.isTexture(entry[0])) return 0;
-                return 1;
+                return 0;
             },
             wasm_renderGeometry: (
                 textureId,
@@ -949,10 +941,7 @@ export class Dvui {
                 if (textureId != 0) {
                     const tex = this.textureEntry(textureId);
                     if (tex === null) {
-                        console.error(`dvui: missing texture id ${textureId}`);
-                    } else if (!this.gl.isTexture(tex[0])) {
-                        // dvui already logged an error and substituted magenta
-                        //console.error(`dvui: lost texture id ${textureId}, see Texture.lost`);
+                        console.warn(`dvui: missing texture id ${textureId}`);
                     } else {
                         used_tex = true;
                         this.gl.activeTexture(this.gl.TEXTURE0);

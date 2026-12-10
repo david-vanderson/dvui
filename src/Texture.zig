@@ -63,7 +63,7 @@ pub const Target = struct {
     /// True if the backend threw away this target, and it must be regenerated.
     /// `target` does not need to be destroyed. See `Texture.lost`.
     pub fn lost(target: Target) bool {
-        return dvui.currentWindow().backend.textureLost(target);
+        return dvui.currentWindow().backend.textureLostTarget(target);
     }
 
     pub fn cast(t: Texture) Target {
@@ -278,7 +278,8 @@ pub const ImageSource = union(enum) {
             // return texture directly
             .texture => |tex| return tex,
         };
-        if (dvui.textureGetCached(key)) |cached_texture| {
+        if (dvui.textureGetCached(key)) |cached_texture| blk: {
+            if (cached_texture.lost()) break :blk;
             // if invalidate = always, we update the texture using updateImageSource for efficency, otherwise return the cached Texture
             if (invalidate == .always) {
                 var tex_mut = cached_texture;
@@ -290,13 +291,15 @@ pub const ImageSource = union(enum) {
                     dvui.textureAddToCache(key, tex_mut);
                 }
                 return tex_mut;
-            } else return cached_texture;
-        } else {
-            // cache was empty we create a new Texture
-            const new_texture = try Texture.fromImageSource(self);
-            dvui.textureAddToCache(key, new_texture);
-            return new_texture;
+            }
+
+            return cached_texture;
         }
+
+        // cache was empty we create a new Texture
+        const new_texture = try Texture.fromImageSource(self);
+        dvui.textureAddToCache(key, new_texture);
+        return new_texture;
     }
 
     /// Get the size of a raster image.  If source is .imageFile, this only decodes
