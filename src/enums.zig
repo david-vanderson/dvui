@@ -64,42 +64,27 @@ pub const TexturePixelFormat = enum {
     xrgb_8_8_8_8,
     bgrx_8_8_8_8,
     xbgr_8_8_8_8,
-    fourcc_yv12,
-    fourcc_iyuv,
-    fourcc_yuy2,
-    fourcc_uyvy,
-    fourcc_yvyu,
 
-    pub fn pitchFactor(self: TexturePixelFormat) u32 {
-        return switch (self) {
-            .rgba_32,
-            .argb_32,
-            .bgra_32,
-            .abgr_32,
-            .rgbx_32,
-            .xrgb_32,
-            .bgrx_32,
-            .xbgr_32,
-            .rgba_8_8_8_8,
-            .argb_8_8_8_8,
-            .bgra_8_8_8_8,
-            .abgr_8_8_8_8,
-            .rgbx_8_8_8_8,
-            .xrgb_8_8_8_8,
-            .bgrx_8_8_8_8,
-            .xbgr_8_8_8_8,
-            => 4,
+    /// YUV format, 2x2 chroma subsampling, 3 planes (Y, Cb, Cr)
+    yuv420p,
+    /// YUV format, 2x1 chroma subsampling, 3 planes (Y, Cb, Cr)
+    yuv422p,
+    /// YUV format, no chroma subsampling, 3 planes (Y, Cb, Cr)
+    yuv444p,
 
-            .fourcc_yv12,
-            .fourcc_iyuv,
-            => 1,
+    /// YUV format, 2x1 chroma subsampling, single-plane packed [Y0,Cb0,Y1,Cr0,...]
+    yuyv422,
+    /// YUV format, 2x1 chroma subsampling, single-plane packed [Y0,Cr0,Y1,Cb0,...]
+    yvyu422,
+    /// YUV format, 2x1 chroma subsampling, single-plane packed [Cb0,Y0,Cr0,Y1,...]
+    uyvy422,
+    /// YUV format, 2x1 chroma subsampling, single-plane packed [Cr0,Y0,Cb0,Y1,...]
+    vyuy422,
 
-            .fourcc_yuy2,
-            .fourcc_uyvy,
-            .fourcc_yvyu,
-            => 2,
-        };
-    }
+    /// YUV format, 2x1 chroma subsampling, 2 planes ([Y0,Y1,...], [Cb0,Cr0,...])
+    nv12,
+    /// YUV format, 2x1 chroma subsampling, 2 planes ([Y0,Y1,...], [Cr0,Cb0,...])
+    nv21,
 };
 
 pub const TextureColorSpace = enum {
@@ -137,11 +122,15 @@ pub const TextureColorSpace = enum {
             .xbgr_8_8_8_8,
             => .rgb_default,
 
-            .fourcc_yv12,
-            .fourcc_iyuv,
-            .fourcc_yuy2,
-            .fourcc_uyvy,
-            .fourcc_yvyu,
+            .yuv420p,
+            .yuv422p,
+            .yuv444p,
+            .yuyv422,
+            .yvyu422,
+            .uyvy422,
+            .vyuy422,
+            .nv12,
+            .nv21,
             => .yuv_default,
         };
     }
