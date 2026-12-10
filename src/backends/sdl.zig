@@ -1430,7 +1430,7 @@ fn colorSpaceToSdl(color_space: dvui.enums.TextureColorSpace) ?u32 {
 }
 
 pub fn textureCreate(self: *SDLBackend, maybe_pixels: ?[*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
-    const texture = try self.createTexture(options, c.SDL_TEXTUREACCESS_STATIC);
+    const texture: dvui.Texture = try self.createTexture(options, c.SDL_TEXTUREACCESS_STATIC);
     errdefer self.textureDestroy(texture);
     if (maybe_pixels) |pixels| try updateTexturePacked(texture, null, pixels);
     return texture;
@@ -1667,9 +1667,10 @@ fn updatePlanarYuvTexture(texture: dvui.Texture, rect: ?*const c.SDL_Rect, plane
 }
 
 pub fn textureCreateTarget(self: *SDLBackend, options: dvui.Texture.CreateOptions) !dvui.TextureTarget {
-    const texture = try self.createTexture(options, c.SDL_TEXTUREACCESS_TARGET);
-    errdefer self.textureDestroy(texture);
-    return .cast(texture);
+    const texture: dvui.Texture.Target = .cast(try self.createTexture(options, c.SDL_TEXTUREACCESS_TARGET));
+    errdefer self.textureDestroyTarget(texture);
+    self.textureClearTarget(texture);
+    return texture;
 }
 fn createTexture(
     self: *SDLBackend,
@@ -1702,7 +1703,7 @@ fn createTexture(
             "SDL_SetNumberProperty(SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER)",
         );
         try toErr(
-            c.SDL_SetNumberProperty(props, c.SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, c.SDL_TEXTUREACCESS_TARGET),
+            c.SDL_SetNumberProperty(props, c.SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, access),
             "SDL_SetNumberProperty(SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER)",
         );
         try toErr(

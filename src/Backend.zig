@@ -138,8 +138,10 @@ pub fn textureDestroy(self: Backend, texture: dvui.Texture) void {
     return self.renderer().textureDestroy(texture);
 }
 
-/// Create a `dvui.Texture` that can be rendered to with `renderTarget`.  The
+/// Create a `dvui.Texture.Target` that can be rendered to with `renderTarget`.  The
 /// returned pointer is what will later be passed to `drawClippedTriangles`.
+///
+/// Texture will be initialized to all transparent black pixels (all zeros).
 pub fn textureCreateTarget(self: Backend, options: dvui.Texture.CreateOptions) TextureError!dvui.TextureTarget {
     return self.renderer().textureCreateTarget(options);
 }
@@ -198,8 +200,8 @@ pub fn textureReadTarget(self: Backend, texture: dvui.TextureTarget, pixels_out:
     return self.renderer().textureReadTarget(texture, pixels_out);
 }
 
-/// Destroy `texture` made with `Target.Create`. After this call, this texture
-/// pointer will not be used by dvui.
+/// Clear `texture` made with `Target.Create` so it contains all transparent
+/// black pixels (all zeros).
 pub fn textureClearTarget(self: Backend, texture: dvui.Texture.Target) void {
     return self.renderer().textureClearTarget(texture);
 }
