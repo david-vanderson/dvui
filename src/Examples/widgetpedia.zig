@@ -1631,7 +1631,7 @@ const DisplayMenuItem = struct {
                     var vbox = dvui.box(@src(), .{}, .{});
                     defer vbox.deinit();
                     dvui.labelNoFmt(@src(), "Menu items can contain other widgets", .{}, .{});
-                    dvui.spinner(@src(), .{ .color_text = .green });
+                    dvui.spinner(@src(), .{}, .{ .color_text = .green });
                     if (mi.activeRect()) |_| {
                         menu.close();
                     }
@@ -2684,6 +2684,7 @@ const DisplaySpinner = struct {
     const name: []const u8 = "spinner()";
 
     var wd: dvui.WidgetData = undefined;
+    var init_opts: dvui.SpinnerOptions = undefined;
     var options: dvui.Options = undefined;
 
     pub fn displayFn(reset: bool) void {
@@ -2692,14 +2693,16 @@ const DisplaySpinner = struct {
     }
 
     pub fn resetWidget() void {
+        init_opts = .{};
         options = .{ .color_text = .green };
     }
 
     pub fn layoutWidget() void {
-        dvui.spinner(@src(), options.override(.{ .data_out = &wd }));
+        dvui.spinner(@src(), init_opts, options.override(.{ .data_out = &wd }));
     }
 
     pub fn layoutWidgetControls() void {
+        dvui.structUI(@src(), "init_opts", &init_opts, 1, .{}, .{});
         if (struct_ui.displayContainer(@src(), test_options_label, true)) |container| {
             defer container.deinit();
             var al: dvui.Alignment = .init(@src(), 0);

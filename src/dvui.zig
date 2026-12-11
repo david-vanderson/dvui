@@ -2020,6 +2020,49 @@ pub fn animationGet(id: Id, key: []const u8) ?Animation {
     return currentWindow().animations.get(h);
 }
 
+/// Create and maintain a seamless repeating animation.  The animation
+/// parameters can be changed from frame to frame but start_time only matters on
+/// the first frame.
+///
+/// Returns the current Animation.value(), or null if the animation duration is
+/// set to 0.
+///
+/// Only valid between `Window.begin` and `Window.end`.
+pub fn animationRepeat(id: Id, key: []const u8, anim: Animation) ?f32 {
+    const duration = anim.end_time - anim.start_time;
+    if (animationGet(id, key)) |a| {
+        if (duration <= 0) {
+            animation(id, key, .{ .end_time = 0 }); // will be removed next Window.begin, and not ask for more frames
+            return null;
+        }
+
+        var newa = anim; // parts may have changed
+        newa.start_time = a.start_time; // keep the previous start
+        newa.end_time = a.start_time + duration; // use new duration
+        if (newa.done()) {
+            // this animation is expired, seamlessly transition to next animation
+            const times_behind = @divFloor(-newa.end_time, duration);
+            newa.start_time = newa.end_time + duration * times_behind;
+            newa.end_time = newa.start_time + duration;
+            std.debug.assert(newa.start_time <= 0);
+            std.debug.assert(newa.end_time > 0);
+            animation(id, key, newa);
+            return newa.value();
+        }
+
+        // parts might have changed
+        animation(id, key, newa);
+        return newa.value();
+    }
+
+    // first frame we are seeing the spinner
+    if (duration > 0) {
+        animation(id, key, anim);
+    }
+
+    return null;
+}
+
 /// How long a hover fade (see `hoverFade`) takes to reach full intensity.
 /// This also affects focus ring/indication and new floatingWindow fade in.
 pub var hover_fade_secs: f32 = 0.12;
@@ -4022,7 +4065,15 @@ pub fn spacer(src: std.builtin.SourceLocation, opts: Options) WidgetData {
     return wd;
 }
 
-pub fn spinner(src: std.builtin.SourceLocation, opts: Options) void {
+pub const SpinnerOptions = struct {
+    /// Length of spinner animation in seconds.
+    duration: f32 = 3.0,
+};
+
+/// Spinner that animates to show activity.  Pushes framerate to maximum.
+///
+/// Only valid between `Window.begin`and `Window.end`.
+pub fn spinner(src: std.builtin.SourceLocation, init_opts: SpinnerOptions, opts: Options) void {
     var defaults: Options = .{
         .name = "Spinner",
         .min_size_content = .{ .w = 50, .h = 50 },
@@ -4040,23 +4091,7 @@ pub fn spinner(src: std.builtin.SourceLocation, opts: Options) void {
     const rs = wd.contentRectScale();
     const r = rs.r;
 
-    var t: f32 = 0;
-    const anim = Animation{ .end_time = 3_000_000 };
-    if (animationGet(wd.id, "_t")) |a| {
-        // existing animation
-        var aa = a;
-        if (aa.done()) {
-            // this animation is expired, seamlessly transition to next animation
-            aa = anim;
-            aa.start_time = a.end_time;
-            aa.end_time += a.end_time;
-            animation(wd.id, "_t", aa);
-        }
-        t = aa.value();
-    } else {
-        // first frame we are seeing the spinner
-        animation(wd.id, "_t", anim);
-    }
+    const t = animationRepeat(wd.id, "_spinner", .{ .end_time = @intFromFloat(init_opts.duration * std.time.us_per_s) }) orelse return;
 
     var path: Path.Builder = .init(dvui.currentWindow().lifo());
     defer path.deinit();
