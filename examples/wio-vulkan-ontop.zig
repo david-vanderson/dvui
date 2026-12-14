@@ -145,7 +145,7 @@ const Scene = struct {
                     .stencil_attachment_format = target.stencil_format,
                 };
                 pipeline_p_next = &pipeline_rendering;
-                break :dynamic .null_handle;
+                break :dynamic .null;
             },
         };
         const pipeline_info = [_]vk.GraphicsPipelineCreateInfo{.{
@@ -163,11 +163,11 @@ const Scene = struct {
             .layout = pipeline_layout,
             .render_pass = render_pass,
             .subpass = 0,
-            .base_pipeline_handle = .null_handle,
+            .base_pipeline_handle = .null,
             .base_pipeline_index = -1,
         }};
         var pipelines: [1]vk.Pipeline = undefined;
-        _ = try device.createGraphicsPipelines(.null_handle, &pipeline_info, vk_alloc, &pipelines);
+        _ = try device.createGraphicsPipelines(.null, &pipeline_info, vk_alloc, &pipelines);
 
         return .{
             .device = device,

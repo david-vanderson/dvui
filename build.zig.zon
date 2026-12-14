@@ -55,13 +55,13 @@
             .lazy = true,
         },
         .vulkan = .{
-            .url = "git+https://github.com/Snektron/vulkan-zig#ff62f6efc7b966f91c0b4ea7a2394c8cca7892e5",
-            .hash = "vulkan-0.0.0-r7Ytx_6DAwDB1QJAbIew5IzR2PiiAtJENX5kdJHf449X",
+            .url = "git+https://github.com/Snektron/vulkan-zig#6727ebe2c764eb621a2b56c460b4acded72e76fd",
+            .hash = "vulkan-0.0.0-r7Ytx_KJAwA4dG8cx7pUBhfdqz80XWCV7xsCFHCA1upR",
             .lazy = true,
         },
         .vulkan_headers = .{
-            .url = "https://github.com/KhronosGroup/Vulkan-Headers/archive/3dda5a1a87b62fdf3baf4680edc41c00e85a7a22.tar.gz",
-            .hash = "N-V-__8AAB3SBAKySRcX3yPGLhjKZreuo_mCzCTRBgkE1e-v",
+            .url = "https://github.com/KhronosGroup/Vulkan-Headers/archive/27673755cc88467e5d201001df7152475275a97f.tar.gz",
+            .hash = "N-V-__8AAIpajwKWNn9KQcY_hOcToYp6D4P-x9Nf4V1uFC2u",
             .lazy = true,
         },
         //used in the raylib-ontop example
