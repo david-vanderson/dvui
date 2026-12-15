@@ -310,7 +310,7 @@ pub const StatsSnapshot = struct {
 // not owned by us:
 dev: DeviceProxy,
 vk_alloc: ?*vk.AllocationCallbacks,
-cmdbuf: vk.CommandBuffer = .null_handle,
+cmdbuf: ?vk.CommandBuffer = null,
 frame_active: bool = false,
 dpool: vk.DescriptorPool,
 submit_prepass: ?CommandSubmission,
@@ -371,11 +371,11 @@ pub inline fn dynamicRendering(s: Self) bool {
 
 const FrameData = struct {
     // buffers to host_vis memory
-    vtx_buff: vk.Buffer = .null_handle,
+    vtx_buff: vk.Buffer = .null,
     vtx_resource: ?BufferAllocation = null,
     vtx_data: []u8 = &.{},
     vtx_offset: u32 = 0,
-    idx_buff: vk.Buffer = .null_handle,
+    idx_buff: vk.Buffer = .null,
     idx_resource: ?BufferAllocation = null,
     idx_data: []u8 = &.{},
     idx_offset: u32 = 0,
@@ -385,8 +385,8 @@ const FrameData = struct {
     vtx_dirty_end: vk.DeviceSize = 0,
     idx_dirty_start: vk.DeviceSize = std.math.maxInt(vk.DeviceSize),
     idx_dirty_end: vk.DeviceSize = 0,
-    prepass_pool: vk.CommandPool = .null_handle,
-    prepass_cmd: vk.CommandBuffer = .null_handle,
+    prepass_pool: vk.CommandPool = .null,
+    prepass_cmd: vk.CommandBuffer = undefined,
     prepass_used: bool = false,
     prepass_finalized: bool = false,
     prepass_delivered: bool = false,
@@ -441,10 +441,10 @@ const FrameData = struct {
 
             //slog.debug("destroy texture {}({x}) | {}", .{ tidx, @intFromPtr(&b.textures[tidx]), b.stats.textures_alive });
             b.textures[tidx].deinit(b);
-            b.textures[tidx].img = .null_handle;
-            b.textures[tidx].dset = .null_handle;
-            b.textures[tidx].img_view = .null_handle;
-            b.textures[tidx].mem = .null_handle;
+            b.textures[tidx].img = .null;
+            b.textures[tidx].dset = .null;
+            b.textures[tidx].img_view = .null;
+            b.textures[tidx].mem = .null;
             b.textures[tidx].trace.addAddr(@returnAddress(), "destroy"); // keep tracing
         }
         f.destroy_textures_len = 0;
@@ -502,7 +502,7 @@ pub fn init(alloc: std.mem.Allocator, opt: InitOptions) !Self {
     // compatible memory-type intersection come from Vulkan rather than guesses.
     const frames = try alloc.alloc(FrameData, opt.max_frames_in_flight);
     @memset(frames, FrameData{});
-    var host_visible_mem: vk.DeviceMemory = .null_handle;
+    var host_visible_mem: vk.DeviceMemory = .null;
     var host_vis_data: []u8 = &.{};
     var host_vis_mem_idx: u32 = if (builtin_memory) |memory| memory.host_vis else std.math.maxInt(u32);
     var host_vis_coherent = true;
@@ -511,18 +511,18 @@ pub fn init(alloc: std.mem.Allocator, opt: InitOptions) !Self {
         for (frames) |f| {
             switch (opt.gpu_allocator) {
                 .builtin => {
-                    if (f.vtx_buff != .null_handle) dev.destroyBuffer(f.vtx_buff, opt.vk_alloc);
-                    if (f.idx_buff != .null_handle) dev.destroyBuffer(f.idx_buff, opt.vk_alloc);
+                    if (f.vtx_buff != .null) dev.destroyBuffer(f.vtx_buff, opt.vk_alloc);
+                    if (f.idx_buff != .null) dev.destroyBuffer(f.idx_buff, opt.vk_alloc);
                 },
                 .custom => |custom| {
                     if (f.vtx_resource) |resource| custom.destroy_buffer(custom.userdata, dev, resource);
                     if (f.idx_resource) |resource| custom.destroy_buffer(custom.userdata, dev, resource);
                 },
             }
-            if (f.prepass_pool != .null_handle) dev.destroyCommandPool(f.prepass_pool, opt.vk_alloc);
+            if (f.prepass_pool != .null) dev.destroyCommandPool(f.prepass_pool, opt.vk_alloc);
         }
         if (host_memory_mapped) dev.unmapMemory(host_visible_mem);
-        if (host_visible_mem != .null_handle) dev.freeMemory(host_visible_mem, opt.vk_alloc);
+        if (host_visible_mem != .null) dev.freeMemory(host_visible_mem, opt.vk_alloc);
         alloc.free(frames);
     }
     var host_memory_type_bits: u32 = std.math.maxInt(u32);
@@ -556,7 +556,7 @@ pub fn init(alloc: std.mem.Allocator, opt: InitOptions) !Self {
             },
             .custom => |custom| {
                 const vtx = try custom.create_buffer(custom.userdata, dev, &vtx_info, .streaming);
-                if (vtx.handle == .null_handle or vtx.size < vtx_info.size) {
+                if (vtx.handle == .null or vtx.size < vtx_info.size) {
                     custom.destroy_buffer(custom.userdata, dev, vtx);
                     return error.InvalidResourceAllocation;
                 }
@@ -565,7 +565,7 @@ pub fn init(alloc: std.mem.Allocator, opt: InitOptions) !Self {
                 f.vtx_data = vtx.mapped.mappedPtr()[0..@intCast(vtx_info.size)];
 
                 const idx = try custom.create_buffer(custom.userdata, dev, &idx_info, .streaming);
-                if (idx.handle == .null_handle or idx.size < idx_info.size) {
+                if (idx.handle == .null or idx.size < idx_info.size) {
                     custom.destroy_buffer(custom.userdata, dev, idx);
                     return error.InvalidResourceAllocation;
                 }
@@ -661,10 +661,10 @@ pub fn init(alloc: std.mem.Allocator, opt: InitOptions) !Self {
     };
     errdefer if (owns_pipeline_resources) dev.destroyPipelineLayout(pipeline_layout, opt.vk_alloc);
 
-    const render_target_pass = if (dynamic_rendering) .null_handle else try createOffscreenRenderPass(dev, img_format, .clear, opt.vk_alloc);
-    errdefer if (render_target_pass != .null_handle) dev.destroyRenderPass(render_target_pass, opt.vk_alloc);
-    const render_target_load_pass = if (dynamic_rendering) .null_handle else try createOffscreenRenderPass(dev, img_format, .load, opt.vk_alloc);
-    errdefer if (render_target_load_pass != .null_handle) dev.destroyRenderPass(render_target_load_pass, opt.vk_alloc);
+    const render_target_pass = if (dynamic_rendering) .null else try createOffscreenRenderPass(dev, img_format, .clear, opt.vk_alloc);
+    errdefer if (render_target_pass != .null) dev.destroyRenderPass(render_target_pass, opt.vk_alloc);
+    const render_target_load_pass = if (dynamic_rendering) .null else try createOffscreenRenderPass(dev, img_format, .load, opt.vk_alloc);
+    errdefer if (render_target_load_pass != .null) dev.destroyRenderPass(render_target_load_pass, opt.vk_alloc);
     const offscreen_rendering: OffscreenRendering = if (dynamic_rendering)
         .dynamic
     else
@@ -673,7 +673,7 @@ pub fn init(alloc: std.mem.Allocator, opt: InitOptions) !Self {
     const pipeline = switch (opt.pipeline) {
         .builtin => try createPipeline(dev, pipeline_layout, switch (opt.render_pass) {
             .static => |target| target.render_pass,
-            .dynamic => .null_handle,
+            .dynamic => .null,
         }, switch (opt.render_pass) {
             .static => null,
             .dynamic => |target| target.info,
@@ -688,7 +688,7 @@ pub fn init(alloc: std.mem.Allocator, opt: InitOptions) !Self {
     };
     errdefer if (owns_pipeline_resources) dev.destroyPipeline(pipeline, opt.vk_alloc);
 
-    const render_target_pipeline = try createPipeline(dev, pipeline_layout, render_target_pass, if (render_target_pass == .null_handle) vk.PipelineRenderingCreateInfo{
+    const render_target_pipeline = try createPipeline(dev, pipeline_layout, render_target_pass, if (render_target_pass == .null) vk.PipelineRenderingCreateInfo{
         .color_attachment_count = 1,
         .view_mask = 0,
         .p_color_attachment_formats = &[_]vk.Format{img_format},
@@ -697,7 +697,7 @@ pub fn init(alloc: std.mem.Allocator, opt: InitOptions) !Self {
     } else null, 0, .{ .@"1" = true }, opt.vk_alloc);
     errdefer dev.destroyPipeline(render_target_pipeline, opt.vk_alloc);
 
-    var samplers: [10]vk.Sampler = @splat(.null_handle);
+    var samplers: [10]vk.Sampler = @splat(.null);
     var sampler_count: usize = 0;
     errdefer for (samplers[0..sampler_count]) |sampler| dev.destroySampler(sampler, opt.vk_alloc);
     for (0..8) |i| {
@@ -790,7 +790,7 @@ pub fn deinit(self: *Self) void {
             self.dev.destroyRenderPass(passes.clear, self.vk_alloc);
         },
     }
-    if (self.host_vis_mem != .null_handle) {
+    if (self.host_vis_mem != .null) {
         self.dev.unmapMemory(self.host_vis_mem);
         self.dev.freeMemory(self.host_vis_mem, self.vk_alloc);
     }
@@ -868,11 +868,11 @@ pub fn endFrame(self: *Self) !RecordedFrame {
 
     const result: RecordedFrame = .{
         .prepass = if (prepass != null and !self.current_frame.prepass_delivered) prepass else null,
-        .main = self.cmdbuf,
+        .main = self.cmdbuf.?,
     };
     if (result.prepass != null) self.current_frame.prepass_delivered = true;
     self.frame_active = false;
-    self.cmdbuf = .null_handle;
+    self.cmdbuf = null;
     return result;
 }
 
@@ -885,10 +885,10 @@ const Backend = Self;
 pub fn beginWithSize(self: *Self, arena: std.mem.Allocator, framebuffer_size: dvui.Size.Physical) !void {
     _ = arena; // autofix
     self.active_render_target = null;
-    if (self.cmdbuf == .null_handle) @panic("dvui_vulkan_renderer: Command bufer not set! (missing beginFrame()?)");
+    if (self.cmdbuf == null) @panic("dvui_vulkan_renderer: Command bufer not set! (missing beginFrame()?)");
 
     const dev = self.dev;
-    const cmdbuf = self.cmdbuf;
+    const cmdbuf = self.cmdbuf.?;
     dev.cmdBindPipeline(cmdbuf, .graphics, self.pipeline);
 
     const viewport = vk.Viewport{
@@ -1011,7 +1011,7 @@ pub fn drawClippedTriangles(self: *Backend, _: dvui.Size.Physical, texture_: ?dv
         self.ensureTargetInitialized(tex);
     }
     const dev = self.dev;
-    const cmdbuf = if (self.active_render_target) |target| target.command_buffer else self.cmdbuf;
+    const cmdbuf = if (self.active_render_target) |target| target.command_buffer else self.cmdbuf.?;
     const cf = self.current_frame;
     const vtx_bytes = vtx.len * @sizeOf(Vertex);
     const idx_bytes = idx.len * @sizeOf(Index);
@@ -1117,6 +1117,7 @@ pub fn textureCreate(self: *Backend, maybe_pixels: ?[*]const u8, options: dvui.T
         .width = 1,
         .height = 1,
         .format = .rgba_32,
+        .color_space = options.resolveColorSpace(),
         .interpolation = options.interpolation,
         .wrap_u = options.wrap_u,
         .wrap_v = options.wrap_v,
@@ -1174,7 +1175,7 @@ pub fn textureCreateTarget(self: *Backend, options: dvui.Texture.CreateOptions) 
     };
     errdefer tex.deinit(self);
 
-    tex.framebuffer = if (self.dynamicRendering()) .null_handle else dev.createFramebuffer(&.{
+    tex.framebuffer = if (self.dynamicRendering()) .null else dev.createFramebuffer(&.{
         .flags = .{},
         .render_pass = self.offscreen_rendering.render_passes.clear,
         .attachment_count = 1,
@@ -1482,7 +1483,7 @@ fn beginOffscreenTarget(self: *Self, texture: *Texture, extent: vk.Extent2D, loa
             .max_depth = 1,
         };
 
-        if (texture.img_view == .null_handle) unreachable;
+        if (texture.img_view == .null) unreachable;
         if (self.dynamicRendering()) dev.cmdBeginRendering(cmdbuf, &.{
             .render_area = .{ .offset = .{ .x = 0, .y = 0 }, .extent = extent },
             .view_mask = 0,
@@ -1492,7 +1493,7 @@ fn beginOffscreenTarget(self: *Self, texture: *Texture, extent: vk.Extent2D, loa
                 .image_view = texture.img_view,
                 .image_layout = .color_attachment_optimal,
                 .resolve_mode = .{},
-                .resolve_image_view = .null_handle,
+                .resolve_image_view = .null,
                 .resolve_image_layout = .color_attachment_optimal,
                 .load_op = load_op,
                 .store_op = .store,
@@ -1543,14 +1544,14 @@ fn colorSubresourceRange() vk.ImageSubresourceRange {
 // Some can be pub just to allow using them as utils
 //
 const Texture = struct {
-    img: vk.Image = .null_handle,
-    img_view: vk.ImageView = .null_handle,
-    mem: vk.DeviceMemory = .null_handle,
+    img: vk.Image = .null,
+    img_view: vk.ImageView = .null,
+    mem: vk.DeviceMemory = .null,
     custom_resource: ?ImageAllocation = null,
     allocation_size: vk.DeviceSize = 0,
-    dset: vk.DescriptorSet = .null_handle,
+    dset: vk.DescriptorSet = .null,
     /// for render-textures only
-    framebuffer: vk.Framebuffer = .null_handle,
+    framebuffer: vk.Framebuffer = .null,
     target_extent: ?vk.Extent2D = null,
     layout: vk.ImageLayout = .undefined,
 
@@ -1558,7 +1559,7 @@ const Texture = struct {
     const Trace = std.debug.ConfigurableTrace(6, 5, texture_tracing);
 
     pub fn isNull(self: @This()) bool {
-        return self.dset == .null_handle;
+        return self.dset == .null;
     }
 
     pub fn deinit(tex: Texture, b: *Backend) void {
@@ -1587,8 +1588,8 @@ fn createPipeline(
     samples: vk.SampleCountFlags,
     vk_alloc: ?*vk.AllocationCallbacks,
 ) DeviceProxy.CreateGraphicsPipelinesError!vk.Pipeline {
-    if (dynamic_render_pass != null and render_pass != .null_handle) unreachable;
-    if (dynamic_render_pass == null and render_pass == .null_handle) unreachable;
+    if (dynamic_render_pass != null and render_pass != .null) unreachable;
+    if (dynamic_render_pass == null and render_pass == .null) unreachable;
     //  NOTE: VK_KHR_maintenance5 (which was promoted to vulkan 1.4) deprecates ShaderModules.
     // todo: check for extension and then enable
     const ext_m5 = false; // VK_KHR_maintenance5
@@ -1615,7 +1616,7 @@ fn createPipeline(
             .p_next = if (ext_m5) &frag_shdd else null,
         },
     };
-    defer if (!ext_m5) for (pssci) |p| if (p.module != .null_handle) dev.destroyShaderModule(p.module, vk_alloc);
+    defer if (!ext_m5) for (pssci) |p| if (p.module != .null) dev.destroyShaderModule(p.module, vk_alloc);
 
     const pvisci = vk.PipelineVertexInputStateCreateInfo{
         .vertex_binding_description_count = VertexBindings.binding_description.len,
@@ -1701,7 +1702,7 @@ fn createPipeline(
         .layout = layout,
         .render_pass = render_pass,
         .subpass = subpass,
-        .base_pipeline_handle = .null_handle,
+        .base_pipeline_handle = .null,
         .base_pipeline_index = -1,
         .p_next = if (dynamic_render_pass) |s| &s else null,
     };
@@ -1709,7 +1710,7 @@ fn createPipeline(
     const gpci_one = [_]vk.GraphicsPipelineCreateInfo{gpci};
     var pipeline_one: [1]vk.Pipeline = undefined;
     _ = try dev.createGraphicsPipelines(
-        .null_handle,
+        .null,
         &gpci_one,
         vk_alloc,
         &pipeline_one,
@@ -1719,7 +1720,7 @@ fn createPipeline(
 
 const AllocatedBuffer = struct {
     buf: vk.Buffer,
-    mem: vk.DeviceMemory = .null_handle,
+    mem: vk.DeviceMemory = .null,
     custom_resource: ?BufferAllocation = null,
     builtin_mapped: bool = false,
 };
@@ -1748,7 +1749,7 @@ fn stageToBuffer(
         const custom = self.gpu_allocator.custom;
         const resource = try custom.create_buffer(custom.userdata, self.dev, &buf_info, .upload);
         errdefer custom.destroy_buffer(custom.userdata, self.dev, resource);
-        if (resource.handle == .null_handle or resource.size < buf_info.size)
+        if (resource.handle == .null or resource.size < buf_info.size)
             return error.InvalidResourceAllocation;
         @memcpy(resource.mapped.mappedPtr()[0..contents.len], contents);
         switch (resource.mapped) {
@@ -1794,7 +1795,7 @@ fn createReadbackBuffer(self: *Self, size: vk.DeviceSize) !ReadbackBuffer {
         const custom = self.gpu_allocator.custom;
         const resource = try custom.create_buffer(custom.userdata, self.dev, &info, .readback);
         errdefer custom.destroy_buffer(custom.userdata, self.dev, resource);
-        if (resource.handle == .null_handle or resource.size < size)
+        if (resource.handle == .null or resource.size < size)
             return error.InvalidResourceAllocation;
         return .{
             .allocation = .{ .buf = resource.handle, .custom_resource = resource },
@@ -1942,8 +1943,8 @@ pub fn createTextureWithMem(self: Backend, img_info: vk.ImageCreateInfo, interpo
 
 fn createTextureWithSampler(self: Backend, img_info: vk.ImageCreateInfo, sampler_slot: usize) !Texture {
     const dev = self.dev;
-    var img: vk.Image = .null_handle;
-    var mem: vk.DeviceMemory = .null_handle;
+    var img: vk.Image = .null;
+    var mem: vk.DeviceMemory = .null;
     var custom_resource: ?ImageAllocation = null;
     var allocation_size: vk.DeviceSize = 0;
     switch (self.gpu_allocator) {
@@ -1972,7 +1973,7 @@ fn createTextureWithSampler(self: Backend, img_info: vk.ImageCreateInfo, sampler
         },
         .custom => |custom| {
             const resource = try custom.create_image(custom.userdata, dev, &img_info, .device_local);
-            if (resource.handle == .null_handle) {
+            if (resource.handle == .null) {
                 custom.destroy_image(custom.userdata, dev, resource);
                 return error.InvalidResourceAllocation;
             }

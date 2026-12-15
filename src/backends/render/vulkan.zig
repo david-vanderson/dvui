@@ -121,10 +121,12 @@ const DeviceExtensionSupport = struct {
     portability_subset: bool = false,
 };
 
+const portability_subset_extension_name = "VK_KHR_portability_subset"; // provisional extension, absent from newer vk.xml
+
 const Slot = struct {
-    command_buffer: vk.CommandBuffer = .null_handle,
-    image_available: vk.Semaphore = .null_handle,
-    fence: vk.Fence = .null_handle,
+    command_buffer: ?vk.CommandBuffer = null,
+    image_available: vk.Semaphore = .null,
+    fence: vk.Fence = .null,
 };
 
 const VulkanResources = struct {
@@ -159,7 +161,7 @@ fn submitReadbackAndWait(userdata: ?*anyopaque, command_buffer: vk.CommandBuffer
     try context.device.queueSubmit(context.queue, &.{.{
         .command_buffer_count = 1,
         .p_command_buffers = &.{command_buffer},
-    }}, .null_handle);
+    }}, .null);
     try context.device.queueWaitIdle(context.queue);
 }
 
@@ -178,7 +180,7 @@ command_pool: vk.CommandPool,
 surface: vk.SurfaceKHR,
 requested_api_version: vk.Version,
 rendering_mode: RenderingMode,
-swapchain: vk.SwapchainKHR = .null_handle,
+swapchain: vk.SwapchainKHR = .null,
 color_format: vk.Format = .undefined,
 color_space: vk.ColorSpaceKHR = .srgb_nonlinear_khr,
 extent: vk.Extent2D = .{ .width = 1, .height = 1 },
@@ -235,7 +237,7 @@ pub fn init(allocator: std.mem.Allocator, window: *wio.Window, options: InitOpti
         .surface = resources.surface,
         .requested_api_version = options.api_version,
         .rendering_mode = options.rendering,
-        .render_pass = .null_handle,
+        .render_pass = .null,
         .renderer = undefined,
         .preferred_formats = owned.preferred_formats,
         .swapchain_image_usage = options.swapchain_image_usage.merge(.{ .color_attachment = true }),
@@ -303,10 +305,10 @@ fn deinitBeforeRenderer(self: *@This()) void {
     if (self.readback_submit_context) |context| self.allocator.destroy(context);
     self.readback_submit_context = null;
     self.destroyFramebuffers();
-    if (self.render_pass != .null_handle) self.device.destroyRenderPass(self.render_pass, self.vk_alloc);
+    if (self.render_pass != .null) self.device.destroyRenderPass(self.render_pass, self.vk_alloc);
     self.destroySwapchain();
     if (self.preferred_formats.len != 0) self.allocator.free(self.preferred_formats);
-    if (self.command_pool != .null_handle) self.device.destroyCommandPool(self.command_pool, self.vk_alloc);
+    if (self.command_pool != .null) self.device.destroyCommandPool(self.command_pool, self.vk_alloc);
     self.device.destroyDevice(self.vk_alloc);
     self.allocator.destroy(self.device_wrapper);
     self.instance.destroySurfaceKHR(self.surface, self.vk_alloc);
@@ -323,7 +325,7 @@ fn beginInternal(self: *@This(), arena: std.mem.Allocator, physical_size: dvui.S
     if (!self.frame_active) return;
     if (self.dvui_frame_active) return error.FrameAlreadyActive;
 
-    try self.renderer.beginFrame(self.slots[self.current_slot].command_buffer, self.extent);
+    try self.renderer.beginFrame(self.slots[self.current_slot].command_buffer.?, self.extent);
     try self.renderer.beginWithSize(arena, physical_size);
     self.dvui_frame_active = true;
 }
@@ -390,7 +392,7 @@ pub fn beginApplicationFrame(self: *@This(), physical_size: dvui.Size.Physical) 
 
     const slot = &self.slots[self.slot_index];
     _ = try self.device.waitForFences(&.{slot.fence}, .true, std.math.maxInt(u64));
-    const acquired = self.device.acquireNextImageKHR(self.swapchain, std.math.maxInt(u64), slot.image_available, .null_handle) catch |err| switch (err) {
+    const acquired = self.device.acquireNextImageKHR(self.swapchain, std.math.maxInt(u64), slot.image_available, .null) catch |err| switch (err) {
         error.OutOfDateKHR => {
             self.needs_recreate = true;
             return null;
@@ -398,19 +400,19 @@ pub fn beginApplicationFrame(self: *@This(), physical_size: dvui.Size.Physical) 
         else => return err,
     };
     if (acquired.result == .suboptimal_khr) self.needs_recreate = true;
-    if (self.image_fences[acquired.image_index] != .null_handle) {
+    if (self.image_fences[acquired.image_index] != .null) {
         _ = try self.device.waitForFences(&.{self.image_fences[acquired.image_index]}, .true, std.math.maxInt(u64));
     }
 
-    try self.device.resetCommandBuffer(slot.command_buffer, .{});
-    try self.device.beginCommandBuffer(slot.command_buffer, &.{ .flags = .{ .one_time_submit = true } });
+    try self.device.resetCommandBuffer(slot.command_buffer.?, .{});
+    try self.device.beginCommandBuffer(slot.command_buffer.?, &.{ .flags = .{ .one_time_submit = true } });
     switch (self.rendering_mode) {
         .render_pass => {
             const clear_values = [_]vk.ClearValue{
                 .{ .color = .{ .float_32 = .{ 0, 0, 0, 1 } } },
                 .{ .depth_stencil = .{ .depth = 1, .stencil = 0 } },
             };
-            self.device.cmdBeginRenderPass(slot.command_buffer, &.{
+            self.device.cmdBeginRenderPass(slot.command_buffer.?, &.{
                 .render_pass = self.render_pass,
                 .framebuffer = self.framebuffers[acquired.image_index],
                 .render_area = .{ .offset = .{ .x = 0, .y = 0 }, .extent = self.extent },
@@ -418,7 +420,7 @@ pub fn beginApplicationFrame(self: *@This(), physical_size: dvui.Size.Physical) 
                 .p_clear_values = &clear_values,
             }, .@"inline");
         },
-        .dynamic => self.beginDynamicRendering(slot.command_buffer, acquired.image_index),
+        .dynamic => self.beginDynamicRendering(slot.command_buffer.?, acquired.image_index),
     }
 
     self.current_image = acquired.image_index;
@@ -426,7 +428,7 @@ pub fn beginApplicationFrame(self: *@This(), physical_size: dvui.Size.Physical) 
     self.frame_active = true;
     return .{
         .device = self.device,
-        .command_buffer = slot.command_buffer,
+        .command_buffer = slot.command_buffer.?,
         .rendering_target = self.renderingTarget(),
         .render_pass = self.render_pass,
         .extent = self.extent,
@@ -533,7 +535,7 @@ fn beginDynamicRendering(self: *@This(), command_buffer: vk.CommandBuffer, image
         .clear_value = .{ .color = .{ .float_32 = .{ 0, 0, 0, 1 } } },
     };
     const depth_attachment = vk.RenderingAttachmentInfo{
-        .image_view = if (self.depth_format == null) .null_handle else self.depth_image_views[image_index],
+        .image_view = if (self.depth_format == null) .null else self.depth_image_views[image_index],
         .image_layout = .depth_stencil_attachment_optimal,
         .resolve_mode = .{},
         .resolve_image_layout = .depth_stencil_attachment_optimal,
@@ -578,23 +580,23 @@ fn endInternal(self: *@This()) !void {
         const frame = try self.renderer.endFrame();
         self.previous_stats = self.renderer.statsSnapshot();
         break :blk frame;
-    } else Renderer.RecordedFrame{ .prepass = null, .main = slot.command_buffer };
+    } else Renderer.RecordedFrame{ .prepass = null, .main = slot.command_buffer.? };
     switch (self.rendering_mode) {
-        .render_pass => self.device.cmdEndRenderPass(slot.command_buffer),
+        .render_pass => self.device.cmdEndRenderPass(slot.command_buffer.?),
         .dynamic => {
-            self.device.cmdEndRendering(slot.command_buffer);
-            self.endDynamicRendering(slot.command_buffer, self.current_image);
+            self.device.cmdEndRendering(slot.command_buffer.?);
+            self.endDynamicRendering(slot.command_buffer.?, self.current_image);
         },
     }
-    try self.device.endCommandBuffer(slot.command_buffer);
+    try self.device.endCommandBuffer(slot.command_buffer.?);
     try self.device.resetFences(&.{slot.fence});
 
     var command_buffers: [2]vk.CommandBuffer = undefined;
     var command_count: u32 = 1;
-    command_buffers[0] = slot.command_buffer;
+    command_buffers[0] = slot.command_buffer.?;
     if (recorded.prepass) |prepass| {
         command_buffers[0] = prepass;
-        command_buffers[1] = slot.command_buffer;
+        command_buffers[1] = slot.command_buffer.?;
         command_count = 2;
     }
     try self.device.queueSubmit(self.graphics_queue.handle, &.{.{
@@ -787,7 +789,7 @@ fn createSwapchain(self: *@This(), requested: vk.Extent2D) !void {
     self.image_layouts = try self.allocator.alloc(vk.ImageLayout, self.images.len);
     @memset(self.image_layouts, .undefined);
     self.image_views = try self.allocator.alloc(vk.ImageView, self.images.len);
-    @memset(self.image_views, .null_handle);
+    @memset(self.image_views, .null);
     for (self.images, self.image_views) |image, *view| {
         view.* = try self.device.createImageView(&.{
             .image = image,
@@ -798,9 +800,9 @@ fn createSwapchain(self: *@This(), requested: vk.Extent2D) !void {
         }, self.vk_alloc);
     }
     self.image_fences = try self.allocator.alloc(vk.Fence, self.images.len);
-    @memset(self.image_fences, .null_handle);
+    @memset(self.image_fences, .null);
     self.render_finished = try self.allocator.alloc(vk.Semaphore, self.images.len);
-    @memset(self.render_finished, .null_handle);
+    @memset(self.render_finished, .null);
     for (self.render_finished) |*semaphore| semaphore.* = try self.device.createSemaphore(&.{}, self.vk_alloc);
 
     self.slots = try self.allocator.alloc(Slot, frames_in_flight);
@@ -819,26 +821,26 @@ fn createSwapchain(self: *@This(), requested: vk.Extent2D) !void {
 
 fn destroySwapchain(self: *@This()) void {
     for (self.slots) |slot| {
-        if (slot.image_available != .null_handle) self.device.destroySemaphore(slot.image_available, self.vk_alloc);
-        if (slot.fence != .null_handle) self.device.destroyFence(slot.fence, self.vk_alloc);
-        if (slot.command_buffer != .null_handle) self.device.freeCommandBuffers(self.command_pool, &.{slot.command_buffer});
+        if (slot.image_available != .null) self.device.destroySemaphore(slot.image_available, self.vk_alloc);
+        if (slot.fence != .null) self.device.destroyFence(slot.fence, self.vk_alloc);
+        if (slot.command_buffer) |cb| self.device.freeCommandBuffers(self.command_pool, &.{cb});
     }
-    for (self.render_finished) |semaphore| if (semaphore != .null_handle) self.device.destroySemaphore(semaphore, self.vk_alloc);
-    for (self.image_views) |view| if (view != .null_handle) self.device.destroyImageView(view, self.vk_alloc);
+    for (self.render_finished) |semaphore| if (semaphore != .null) self.device.destroySemaphore(semaphore, self.vk_alloc);
+    for (self.image_views) |view| if (view != .null) self.device.destroyImageView(view, self.vk_alloc);
     if (self.slots.len != 0) self.allocator.free(self.slots);
     if (self.render_finished.len != 0) self.allocator.free(self.render_finished);
     if (self.image_fences.len != 0) self.allocator.free(self.image_fences);
     if (self.image_views.len != 0) self.allocator.free(self.image_views);
     if (self.image_layouts.len != 0) self.allocator.free(self.image_layouts);
     if (self.images.len != 0) self.allocator.free(self.images);
-    if (self.swapchain != .null_handle) self.device.destroySwapchainKHR(self.swapchain, self.vk_alloc);
+    if (self.swapchain != .null) self.device.destroySwapchainKHR(self.swapchain, self.vk_alloc);
     self.slots = &.{};
     self.render_finished = &.{};
     self.image_fences = &.{};
     self.image_views = &.{};
     self.image_layouts = &.{};
     self.images = &.{};
-    self.swapchain = .null_handle;
+    self.swapchain = .null;
     self.slot_index = 0;
 }
 
@@ -847,9 +849,9 @@ fn createFramebuffers(self: *@This()) !void {
     errdefer self.destroyFramebuffers();
     if (self.rendering_mode == .dynamic) return;
     self.framebuffers = try self.allocator.alloc(vk.Framebuffer, self.image_views.len);
-    @memset(self.framebuffers, .null_handle);
+    @memset(self.framebuffers, .null);
     for (self.image_views, self.framebuffers, 0..) |view, *framebuffer, i| {
-        const attachments = [_]vk.ImageView{ view, if (self.depth_format == null) .null_handle else self.depth_image_views[i] };
+        const attachments = [_]vk.ImageView{ view, if (self.depth_format == null) .null else self.depth_image_views[i] };
         framebuffer.* = try self.device.createFramebuffer(&.{
             .render_pass = self.render_pass,
             .attachment_count = if (self.depth_format == null) 1 else 2,
@@ -862,7 +864,7 @@ fn createFramebuffers(self: *@This()) !void {
 }
 
 fn destroyFramebuffers(self: *@This()) void {
-    for (self.framebuffers) |framebuffer| if (framebuffer != .null_handle) self.device.destroyFramebuffer(framebuffer, self.vk_alloc);
+    for (self.framebuffers) |framebuffer| if (framebuffer != .null) self.device.destroyFramebuffer(framebuffer, self.vk_alloc);
     if (self.framebuffers.len != 0) self.allocator.free(self.framebuffers);
     self.framebuffers = &.{};
     self.destroyDepthResources();
@@ -872,12 +874,12 @@ fn createDepthResources(self: *@This()) !void {
     const format = self.depth_format orelse return;
     const memory_properties = self.instance.getPhysicalDeviceMemoryProperties(self.physical_device);
     self.depth_images = try self.allocator.alloc(vk.Image, self.image_views.len);
-    @memset(self.depth_images, .null_handle);
+    @memset(self.depth_images, .null);
     errdefer self.destroyDepthResources();
     self.depth_image_views = try self.allocator.alloc(vk.ImageView, self.image_views.len);
-    @memset(self.depth_image_views, .null_handle);
+    @memset(self.depth_image_views, .null);
     self.depth_memories = try self.allocator.alloc(vk.DeviceMemory, self.image_views.len);
-    @memset(self.depth_memories, .null_handle);
+    @memset(self.depth_memories, .null);
     self.depth_layouts = try self.allocator.alloc(vk.ImageLayout, self.image_views.len);
     @memset(self.depth_layouts, .undefined);
 
@@ -914,9 +916,9 @@ fn createDepthResources(self: *@This()) !void {
 }
 
 fn destroyDepthResources(self: *@This()) void {
-    for (self.depth_image_views) |view| if (view != .null_handle) self.device.destroyImageView(view, self.vk_alloc);
-    for (self.depth_images) |image| if (image != .null_handle) self.device.destroyImage(image, self.vk_alloc);
-    for (self.depth_memories) |memory| if (memory != .null_handle) self.device.freeMemory(memory, self.vk_alloc);
+    for (self.depth_image_views) |view| if (view != .null) self.device.destroyImageView(view, self.vk_alloc);
+    for (self.depth_images) |image| if (image != .null) self.device.destroyImage(image, self.vk_alloc);
+    for (self.depth_memories) |memory| if (memory != .null) self.device.freeMemory(memory, self.vk_alloc);
     if (self.depth_image_views.len != 0) self.allocator.free(self.depth_image_views);
     if (self.depth_images.len != 0) self.allocator.free(self.depth_images);
     if (self.depth_memories.len != 0) self.allocator.free(self.depth_memories);
@@ -945,7 +947,7 @@ fn initVulkanResources(allocator: std.mem.Allocator, window: *wio.Window, option
     const wio_extensions = wio.getRequiredVulkanInstanceExtensions();
     const available_extensions = try base.enumerateInstanceExtensionPropertiesAlloc(null, allocator);
     defer allocator.free(available_extensions);
-    const portability_enumeration = hasExtension(available_extensions, vk.extensions.khr_portability_enumeration.name);
+    const portability_enumeration = hasExtension(available_extensions, vk.instance_extensions.khr_portability_enumeration.name);
     const extension_storage = try allocator.alloc(
         [*:0]const u8,
         wio_extensions.len + options.instance_extensions.len + @intFromBool(portability_enumeration),
@@ -957,7 +959,7 @@ fn initVulkanResources(allocator: std.mem.Allocator, window: *wio.Window, option
     if (portability_enumeration) appendUniqueExtensions(
         extension_storage,
         &extension_count,
-        &.{vk.extensions.khr_portability_enumeration.name.ptr},
+        &.{vk.instance_extensions.khr_portability_enumeration.name.ptr},
     );
     const extensions = extension_storage[0..extension_count];
     for (extensions) |extension| {
@@ -981,7 +983,7 @@ fn initVulkanResources(allocator: std.mem.Allocator, window: *wio.Window, option
     errdefer instance.destroyInstance(vk_alloc);
 
     var surface_value: u64 = 0;
-    try window.vkCreateSurface(@backingInt(instance_handle), vk_alloc, &surface_value);
+    try window.vkCreateSurface(@intFromPtr(instance_handle), vk_alloc, &surface_value);
     const surface: vk.SurfaceKHR = @fromBackingInt(@intCast(surface_value));
     errdefer instance.destroySurfaceKHR(surface, vk_alloc);
 
@@ -1017,12 +1019,12 @@ fn initVulkanResources(allocator: std.mem.Allocator, window: *wio.Window, option
     const device_extension_storage = try allocator.alloc([*:0]const u8, options.device_extensions.len + 2);
     defer allocator.free(device_extension_storage);
     var device_extension_count: usize = 0;
-    appendUniqueExtensions(device_extension_storage, &device_extension_count, &.{vk.extensions.khr_swapchain.name.ptr});
+    appendUniqueExtensions(device_extension_storage, &device_extension_count, &.{vk.device_extensions.khr_swapchain.name.ptr});
     appendUniqueExtensions(device_extension_storage, &device_extension_count, options.device_extensions);
     if (selected.portability_subset) appendUniqueExtensions(
         device_extension_storage,
         &device_extension_count,
-        &.{vk.extensions.khr_portability_subset.name.ptr},
+        &.{portability_subset_extension_name.ptr},
     );
     const device_extensions = device_extension_storage[0..device_extension_count];
     var dynamic_rendering_features = vk.PhysicalDeviceDynamicRenderingFeatures{
@@ -1176,8 +1178,8 @@ fn getDeviceExtensionSupport(extensions: []const vk.ExtensionProperties) DeviceE
     var support: DeviceExtensionSupport = .{};
     for (extensions) |extension| {
         const name = std.mem.sliceTo(&extension.extension_name, 0);
-        if (std.mem.eql(u8, name, vk.extensions.khr_swapchain.name)) support.swapchain = true;
-        if (std.mem.eql(u8, name, vk.extensions.khr_portability_subset.name)) support.portability_subset = true;
+        if (std.mem.eql(u8, name, vk.device_extensions.khr_swapchain.name)) support.swapchain = true;
+        if (std.mem.eql(u8, name, portability_subset_extension_name)) support.portability_subset = true;
     }
     return support;
 }
@@ -1392,8 +1394,8 @@ fn sizeToExtent(size: dvui.Size.Physical) vk.Extent2D {
     };
 }
 
-fn getInstanceProcAddr(instance: vk.Instance, name: [*:0]const u8) callconv(vk.vulkan_call_conv) vk.PfnVoidFunction {
-    return @ptrCast(wio.vkGetInstanceProcAddr(@backingInt(instance), name));
+fn getInstanceProcAddr(instance: ?vk.Instance, name: [*:0]const u8) callconv(vk.vulkan_call_conv) vk.PfnVoidFunction {
+    return @ptrCast(wio.vkGetInstanceProcAddr(@intFromPtr(instance), name));
 }
 
 fn mapGenericError(err: anyerror) dvui.Backend.GenericError {
