@@ -4282,6 +4282,16 @@ pub fn icon(src: std.builtin.SourceLocation, name: []const u8, tvg_bytes: []cons
 }
 
 pub const ImageInitOptions = struct {
+    /// Copies Options.Expand and adds cover
+    pub const Shrink = enum {
+        none,
+        horizontal,
+        vertical,
+        both,
+        ratio,
+        cover,
+    };
+
     /// Data to create the texture.
     source: ImageSource,
 
@@ -4292,7 +4302,7 @@ pub const ImageInitOptions = struct {
     /// - vertical => crop width, fit height
     /// - both => fit in rect ignoring aspect ratio
     /// - ratio => fit in rect maintaining aspect ratio
-    shrink: ?Options.Expand = null,
+    shrink: ?Shrink = null,
 
     /// What portion of the underlying image to show [0-1].  Note the w/h is a
     /// distance from x/y, so to flip horizontally use:
@@ -4305,6 +4315,8 @@ pub const ImageInitOptions = struct {
 /// Please pass the .label option to add accessibility text to the image.
 ///
 /// See `imageSize`.
+///
+/// Pass .expand = .both and .shrink = .cover to get the effect of css "object-fit: cover"
 ///
 /// Only valid between `Window.begin`and `Window.end`.
 pub fn image(src: std.builtin.SourceLocation, init_opts: ImageInitOptions, opts: Options) WidgetData {
@@ -4319,31 +4331,50 @@ pub fn image(src: std.builtin.SourceLocation, init_opts: ImageInitOptions, opts:
         size = dvui.imageSize(init_opts.source) catch .{ .w = 10, .h = 10 };
     }
 
-    var wd = WidgetData.init(src, .{}, options.override(.{ .min_size_content = size }));
+    var e = options.expandGet();
+
+    // We will handle expand .ratio below
+    var wd = WidgetData.init(src, .{}, options.override(.{ .min_size_content = size, .expand = if (e == .ratio) .both else null }));
     wd.register();
 
     const cr = wd.contentRect();
     const ms = wd.options.min_size_contentGet();
 
-    var too_big = false;
-    if (ms.w > cr.w or ms.h > cr.h) {
-        too_big = true;
+    const s: ImageInitOptions.Shrink = init_opts.shrink orelse switch (e) {
+        .none => .none,
+        .horizontal => .horizontal,
+        .vertical => .vertical,
+        .both => .both,
+        .ratio => .ratio,
+    };
+
+    if (e == .ratio and (ms.w > cr.w or ms.h > cr.h)) {
+        // expand .ratio causes placeIn to expand OR contract, so limit here to only expansion
+        e = .none;
     }
 
-    var e = wd.options.expandGet();
-    if (too_big) {
-        e = init_opts.shrink orelse e;
-    }
     const g = wd.options.gravityGet();
     var rect = dvui.placeIn(cr, ms, e, g);
 
-    if (too_big and e != .ratio) {
-        if (ms.w > cr.w and !e.isHorizontal()) {
+    if (s == .cover and (e == .both or (ms.w > cr.w and ms.h > cr.h))) {
+        // expand .both and shrink .cover is special case that means enlarge or shrink to cover
+        if (ms.w > 0 and ms.h > 0 and cr.w > 0 and cr.h > 0) {
+            const max_mult = @max(cr.w / ms.w, cr.h / ms.h);
+
+            rect.w = ms.w * max_mult;
+            rect.x -= g.x * (rect.w - cr.w);
+            rect.h = ms.h * max_mult;
+            rect.y -= g.y * (rect.h - cr.h);
+        }
+    } else if (s == .ratio and (ms.w > cr.w or ms.h > cr.h)) {
+        rect = dvui.placeIn(cr, ms, .ratio, g);
+    } else {
+        if (ms.w > cr.w and s != .horizontal and s != .both) {
             rect.w = ms.w;
             rect.x -= g.x * (ms.w - cr.w);
         }
 
-        if (ms.h > cr.h and !e.isVertical()) {
+        if (ms.h > cr.h and s != .vertical and s != .both) {
             rect.h = ms.h;
             rect.y -= g.y * (ms.h - cr.h);
         }
@@ -4376,6 +4407,12 @@ pub fn image(src: std.builtin.SourceLocation, init_opts: ImageInitOptions, opts:
     renderImage(init_opts.source, content_rs, render_tex_opts) catch |err| logError(@src(), err, "Could not render image {?s} at {}", .{ opts.name, content_rs });
     wd.minSizeSetAndRefresh();
     wd.minSizeReportToParent();
+
+    // debugging help
+    //const oc = dvui.clipGet();
+    //defer dvui.clipSet(oc);
+    //dvui.clipSet(dvui.windowRectPixels());
+    //wd.rectScale().r.stroke(.{}, .{ .after = true, .thickness = 2.0, .color = if (old_clip != null) .red else .green });
 
     return wd;
 }
