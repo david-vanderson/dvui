@@ -4295,8 +4295,8 @@ pub const ImageInitOptions = struct {
     shrink: ?Options.Expand = null,
 
     /// What portion of the underlying image to show [0-1].  Note the w/h is a
-    //distance from x/y, so to flip horizontally use:
-    ///  .{ .x = 1, .y = 0, .w = -1, .h = 1 }
+    /// distance from x/y, so to flip horizontally use:
+    /// .{ .x = 1, .y = 0, .w = -1, .h = 1 }
     uv: Rect = .{ .w = 1, .h = 1 },
 };
 
@@ -4349,8 +4349,12 @@ pub fn image(src: std.builtin.SourceLocation, init_opts: ImageInitOptions, opts:
         }
     }
 
+    var old_clip: ?dvui.Rect.Physical = null;
+    if (rect.w > cr.w or rect.h > cr.h) old_clip = dvui.clip(wd.backgroundRectScale().r);
+    defer if (old_clip) |oc| dvui.clipSet(oc);
+
     // rect is the content rect, so expand to the whole rect
-    wd.rect = rect.outset(wd.options.paddingGet()).outset(wd.options.borderGet()).outset(wd.options.marginGet());
+    wd.rectSet(rect.outset(wd.options.paddingGet()).outset(wd.options.borderGet()).outset(wd.options.marginGet()));
 
     var renderBackground: ?Color = if (wd.options.backgroundGet()) wd.options.color(.fill).toColor() else null;
 

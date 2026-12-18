@@ -190,8 +190,6 @@ pub fn layout() void {
 
             var o = dvui.box(@src(), .{}, opts);
             defer o.deinit();
-            const old_clip = dvui.clip(o.data().backgroundRectScale().r);
-            defer dvui.clipSet(old_clip);
 
             const options: Options = .{ .gravity_x = layout_gravity_x, .gravity_y = layout_gravity_y, .expand = layout_expand, .rotation = layout_rotation, .corners = layout_corners };
 
