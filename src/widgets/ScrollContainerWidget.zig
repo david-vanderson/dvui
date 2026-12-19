@@ -535,7 +535,7 @@ pub fn processMotionScroll(self: *ScrollContainerWidget, motion: dvui.Point.Phys
     var propagate: bool = false;
 
     if (self.si.vertical != .none) {
-        if (!have_parent or
+        if ((!have_parent and self.si.scrollMax(.vertical) > 0) or
             (motion.y > 0 and self.si.viewport.y > 0) or
             (motion.y < 0 and self.si.viewport.y < self.si.scrollMax(.vertical)))
         {
@@ -550,7 +550,7 @@ pub fn processMotionScroll(self: *ScrollContainerWidget, motion: dvui.Point.Phys
     }
 
     if (self.si.horizontal != .none) {
-        if (!have_parent or
+        if ((!have_parent and self.si.scrollMax(.horizontal) > 0) or
             (motion.x > 0 and self.si.viewport.x > 0) or
             (motion.x < 0 and self.si.viewport.x < self.si.scrollMax(.horizontal)))
         {
