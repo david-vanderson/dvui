@@ -1395,6 +1395,9 @@ pub fn pixelFormatToSdl(format: dvui.enums.TexturePixelFormat) ?u32 {
         .bgrx_32 => c.SDL_PIXELFORMAT_BGRX32,
         .xbgr_32 => c.SDL_PIXELFORMAT_XBGR32,
 
+        .rgb_24 => c.SDL_PIXELFORMAT_RGB24,
+        .bgr_24 => c.SDL_PIXELFORMAT_BGR24,
+
         .rgba_8_8_8_8 => c.SDL_PIXELFORMAT_RGBA8888,
         .argb_8_8_8_8 => c.SDL_PIXELFORMAT_ARGB8888,
         .bgra_8_8_8_8 => c.SDL_PIXELFORMAT_BGRA8888,
@@ -1459,6 +1462,8 @@ pub fn textureUpdatePlanar(_: *SDLBackend, texture: dvui.Texture, planes: []cons
         .xrgb_32,
         .bgrx_32,
         .xbgr_32,
+        .rgb_24,
+        .bgr_24,
         .rgba_8_8_8_8,
         .argb_8_8_8_8,
         .bgra_8_8_8_8,
@@ -1539,6 +1544,13 @@ fn updateTexturePacked(texture: dvui.Texture, rect: ?*const c.SDL_Rect, pixels: 
         => return updateSinglePlaneTexture(texture, rect, .{
             .data = pixels + (off_y * texture.width + off_x) * 4,
             .pitch = texture.width * 4,
+        }),
+
+        .rgb_24,
+        .bgr_24,
+        => return updateSinglePlaneTexture(texture, rect, .{
+            .data = pixels + (off_y * texture.width + off_x) * 3,
+            .pitch = texture.width * 3,
         }),
 
         .yuv420p => {
