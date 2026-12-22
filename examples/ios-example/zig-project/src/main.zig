@@ -10,6 +10,8 @@ pub const dvui_app: dvui.App = .{
         .options = .{
             .size = .{ .w = 400.0, .h = 700.0 },
             .min_size = .{ .w = 250.0, .h = 350.0 },
+            .org = "dvui_ios_example",
+            .app = "dvui_ios_example",
             .title = "DVUI iOS Example",
         },
     },
