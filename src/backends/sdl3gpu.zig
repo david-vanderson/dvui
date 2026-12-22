@@ -262,6 +262,9 @@ const FrameUploads = struct {
     }
 
     pub fn addUploads(self: *FrameUploads) void {
+        // vulkan spec disallows uploading zero size
+        if (self.index.len == 0) return;
+
         const copy_pass = self.copy_pass.?;
 
         self.vertex.addUploads(copy_pass);
