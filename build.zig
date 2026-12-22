@@ -154,7 +154,7 @@ pub fn installIosStaticLib(b: *std.Build, lib: *std.Build.Step.Compile, lib_step
     const ar = b.addSystemCommand(&.{ b.graph.zig_exe, "ar", "qcLs", "--format=darwin" });
     const out = ar.addOutputFileArg(lib.name);
     ar.addArtifactArg(lib);
-    lib_step.dependOn(&b.addInstallLibFile(out, lib.name).step);
+    lib_step.dependOn(&b.addInstallLibFile(out, b.fmt("lib{s}.a", .{lib.name})).step);
 }
 
 /// Resolve the macOS SDK path via `xcrun --show-sdk-path`. Used to wire SDK include
