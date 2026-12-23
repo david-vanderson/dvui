@@ -28,6 +28,7 @@ pub var defaults: Options = .{
 pub const Resize = enum {
     none,
     all,
+    preserve_aspect_ratio,
 };
 
 pub const InitOptions = struct {
@@ -101,6 +102,30 @@ const DragPart = enum {
 
             .left => .arrow_w_e,
             .right => .arrow_w_e,
+        };
+    }
+
+    fn canDrag(dp: DragPart, window: *FloatingWindowWidget, me: Event.Mouse) bool {
+        return switch (dp) {
+            .middle => window.drag_area.contains(me.p),
+
+            .top,
+            .bottom,
+            .left,
+            .right,
+            => switch (window.init_options.resize) {
+                .none, .preserve_aspect_ratio => false,
+                .all => true,
+            },
+
+            .top_left,
+            .top_right,
+            .bottom_left,
+            .bottom_right,
+            => switch (window.init_options.resize) {
+                .none => false,
+                .preserve_aspect_ratio, .all => true,
+            },
         };
     }
 };
@@ -358,13 +383,19 @@ fn dragAdjust(self: *FloatingWindowWidget, p: Point.Natural, dp: Point.Natural, 
             self.data().rect.y += dp.y;
         },
         .bottom_right => {
-            self.data().rect.w = @max(40, p.x - self.data().rect.x);
-            self.data().rect.h = @max(10, p.y - self.data().rect.y);
+            const new_w: f32, const new_h: f32 = self.maybePreserveAspectRatio(.{
+                @max(40, p.x - self.data().rect.x),
+                @max(10, p.y - self.data().rect.y),
+            });
+            self.data().rect.w = new_w;
+            self.data().rect.h = new_h;
         },
         .top_left => {
             const anchor = self.data().rect.bottomRight();
-            const new_w = @max(40, self.data().rect.w - (p.x - self.data().rect.x));
-            const new_h = @max(10, self.data().rect.h - (p.y - self.data().rect.y));
+            const new_w: f32, const new_h: f32 = self.maybePreserveAspectRatio(.{
+                @max(40, self.data().rect.w - (p.x - self.data().rect.x)),
+                @max(10, self.data().rect.h - (p.y - self.data().rect.y)),
+            });
             self.data().rect.x = anchor.x - new_w;
             self.data().rect.w = new_w;
             self.data().rect.y = anchor.y - new_h;
@@ -372,15 +403,21 @@ fn dragAdjust(self: *FloatingWindowWidget, p: Point.Natural, dp: Point.Natural, 
         },
         .bottom_left => {
             const anchor = self.data().rect.topRight();
-            const new_w = @max(40, self.data().rect.w - (p.x - self.data().rect.x));
+            const new_w: f32, const new_h: f32 = self.maybePreserveAspectRatio(.{
+                @max(40, self.data().rect.w - (p.x - self.data().rect.x)),
+                @max(10, p.y - self.data().rect.y),
+            });
             self.data().rect.x = anchor.x - new_w;
             self.data().rect.w = new_w;
-            self.data().rect.h = @max(10, p.y - self.data().rect.y);
+            self.data().rect.h = new_h;
         },
         .top_right => {
             const anchor = self.data().rect.bottomLeft();
-            self.data().rect.w = @max(40, p.x - self.data().rect.x);
-            const new_h = @max(10, self.data().rect.h - (p.y - self.data().rect.y));
+            const new_w: f32, const new_h: f32 = self.maybePreserveAspectRatio(.{
+                @max(40, p.x - self.data().rect.x),
+                @max(10, self.data().rect.h - (p.y - self.data().rect.y)),
+            });
+            self.data().rect.w = new_w;
             self.data().rect.y = anchor.y - new_h;
             self.data().rect.h = new_h;
         },
@@ -401,6 +438,18 @@ fn dragAdjust(self: *FloatingWindowWidget, p: Point.Natural, dp: Point.Natural, 
         },
         .right => {
             self.data().rect.w = @max(40, p.x - self.data().rect.x);
+        },
+    }
+}
+fn maybePreserveAspectRatio(self: *FloatingWindowWidget, target_size: @Vector(2, f32)) @Vector(2, f32) {
+    switch (self.init_options.resize) {
+        .none => unreachable,
+        .all => return target_size,
+        .preserve_aspect_ratio => {
+            // Project `target_size` onto the current size (which is the ratio we need to preserve).
+            const ratio: @Vector(2, f32) = .{ self.data().rect.w, self.data().rect.h };
+            const scale = @reduce(.Add, ratio * target_size) / @reduce(.Add, ratio * ratio);
+            return ratio * @as(@Vector(2, f32), @splat(scale));
         },
     }
 }
@@ -453,7 +502,7 @@ pub fn processEventsBefore(self: *FloatingWindowWidget) void {
                 }
             }
 
-            if (self.init_options.resize == .all and dragPart(me, rs) == .bottom_right) {
+            if (dragPart(me, rs) == .bottom_right and DragPart.bottom_right.canDrag(self, me)) {
                 if (me.action == .press and me.button.pointer()) {
                     // capture and start drag
                     dvui.captureMouse(self.data(), e.num);
@@ -503,11 +552,7 @@ pub fn processEventsAfter(self: *FloatingWindowWidget) void {
                     .press => {
                         if (me.button.pointer()) {
                             const dp = dragPart(me, rs);
-                            if (dp == .middle) {
-                                if (!self.drag_area.contains(me.p)) continue;
-                            } else {
-                                if (self.init_options.resize == .none) continue;
-                            }
+                            if (!dp.canDrag(self, me)) continue;
                             e.handle(@src(), self.data());
                             // capture and start drag
                             dvui.captureMouse(self.data(), e.num);
@@ -536,11 +581,7 @@ pub fn processEventsAfter(self: *FloatingWindowWidget) void {
                     },
                     .position => {
                         const dp = dragPart(me, rs);
-                        if (dp == .middle) {
-                            if (!self.drag_area.contains(me.p)) continue;
-                        } else {
-                            if (self.init_options.resize == .none) continue;
-                        }
+                        if (!dp.canDrag(self, me)) continue;
                         dvui.cursorSet(dp.cursor());
                     },
                     else => {},
