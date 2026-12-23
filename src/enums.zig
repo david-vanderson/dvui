@@ -83,9 +83,9 @@ pub const TexturePixelFormat = enum {
     /// YUV format, 2x1 chroma subsampling, single-plane packed [Cr0,Y0,Cb0,Y1,...]
     vyuy422,
 
-    /// YUV format, 2x1 chroma subsampling, 2 planes ([Y0,Y1,...], [Cb0,Cr0,...])
+    /// YUV format, 2x2 chroma subsampling, 2 planes ([Y0,Y1,...], [Cb0,Cr0,...])
     nv12,
-    /// YUV format, 2x1 chroma subsampling, 2 planes ([Y0,Y1,...], [Cr0,Cb0,...])
+    /// YUV format, 2x2 chroma subsampling, 2 planes ([Y0,Y1,...], [Cr0,Cb0,...])
     nv21,
 };
 
