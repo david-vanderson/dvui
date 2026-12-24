@@ -228,6 +228,7 @@ pub fn build(b: *std.Build) !void {
     const freetype_option = b.option(bool, "freetype", "Freetype (or stb_truetype if false) for font rendering (default is backend specific)");
     const tiny_file_dialogs_option = b.option(bool, "tiny-file-dialogs", "OS-native file dialogs (default is backend specific)");
     const stb_image_option = b.option(bool, "stb-image", "Build stb_image (default is backend specific, some include stb_image)");
+    const no_opt_stb_image = b.option(bool, "no-opt-stb-image", "Build stb_image unoptimized in debug builds, like the rest of the code (by default it's optimized, since unoptimized it's very slow)") orelse false;
     const tree_sitter_option = b.option(bool, "tree-sitter", "Build tree sitter (default is backend specific)");
 
     const wio_joystick = b.option(bool, "wio_joystick", "Enable joystick for wio dependency");
@@ -321,6 +322,7 @@ pub fn build(b: *std.Build) !void {
         .tiny_file_dialogs = tiny_file_dialogs_option,
         .linux_display_backend = linux_display_backend,
         .stb_image = stb_image_option,
+        .no_opt_stb_image = no_opt_stb_image,
         .tree_sitter = tree_sitter_option,
         .wio_joystick = wio_joystick,
         .wio_audio = wio_audio,
@@ -1057,6 +1059,7 @@ pub fn buildBackend(
                     .freetype = false,
                     .tiny_file_dialogs = false,
                     .stb_image = true,
+                    .no_opt_stb_image = dvui_opts.no_opt_stb_image,
                     .tree_sitter = false,
                     // no tests or checks needed, they are check above in native build
                 };
@@ -1199,6 +1202,8 @@ const DvuiModuleOptions = struct {
     freetype: ?bool,
     linux_display_backend: ?LinuxDisplayBackend = null,
     stb_image: ?bool,
+    /// build stb_image with the optimize mode's flags, even in debug builds
+    no_opt_stb_image: bool = false,
     tree_sitter: ?bool,
     wio_joystick: ?bool = null,
     wio_audio: ?bool = null,
@@ -1455,12 +1460,18 @@ pub fn addDvuiModule(
 
     const stb_image = opts.stb_image orelse @panic("stb_image was null");
     if (stb_image) {
+        const stb_image_flags = if (optimize == .debug and !opts.no_opt_stb_image)
+            // unoptimized PNGs encoding is very slow during dvui image snapshot
+            // tests, so by default optimize this external code even in debug builds
+            std.mem.concat(b.allocator, []const u8, &.{ stb_flags, &.{ "-O3", "-fno-sanitize=undefined" } }) catch @panic("OOM")
+        else
+            stb_flags;
         dvui_mod.addCSourceFiles(.{
             .files = &.{
                 stb_source ++ "stb_image_impl.c",
                 stb_source ++ "stb_image_write_impl.c",
             },
-            .flags = stb_flags,
+            .flags = stb_image_flags,
         });
     }
 
