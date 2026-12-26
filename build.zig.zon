@@ -45,8 +45,8 @@
             .lazy = true,
         },
         .wio = .{
-            .url = "git+https://github.com/ypsvlq/wio.git#20e07efd2d767fff9c03522c3ec3a6c40965cb79",
-            .hash = "wio-0.0.0-8xHrr_MvCACv45jWJB6i2JpgPIfUfh9INW86YQtNklWO",
+            .url = "git+https://github.com/ypsvlq/wio.git#41b0862b7d54530ca510b1d97ee374210283c44f",
+            .hash = "wio-0.0.0-8xHrrz1PCACz_PPCSQ39acFzcuTTQ1UbbtS_l8Rv6H6k",
             .lazy = true,
         },
         .opengl = .{
