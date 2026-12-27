@@ -173,7 +173,7 @@ pub const Entry = struct {
                     .name = fname,
                     .scaleFactor = 1.0, // not used with freetype
                     .height = fascent - descent,
-                    .ascent = @trunc(fascent), // cheat ascent a bit, must be an integer
+                    .ascent = @ceil(fascent), // must be an integer
                     .em_height = undefined, // below
                     .glyph_info_ascii = undefined,
                 };
@@ -226,7 +226,7 @@ pub const Entry = struct {
             entry.scaleFactor = @max(min_pixel_size, @floor(font.size)) / M.h;
             const ascender = entry.scaleFactor * @as(f32, @floatFromInt(face_ascent));
             const descender = entry.scaleFactor * @as(f32, @floatFromInt(face_descent));
-            entry.ascent = @trunc(ascender); // cheat the ascent a bit, must be integer
+            entry.ascent = @ceil(ascender); // must be integer
             entry.height = ascender - descender;
             entry.em_height = entry.scaleFactor * M.h;
             entry.embolden = embolden;
