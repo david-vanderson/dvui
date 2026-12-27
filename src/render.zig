@@ -357,18 +357,6 @@ pub fn renderText(opts: TextOptions) Backend.GenericError!void {
 
         const letter_spacing = fce.em_height * opts.font.letter_spacing;
         const adv = if (cw.snap_to_pixels) @round(gi.advance + letter_spacing) else gi.advance + letter_spacing;
-        if (x + gi.leftBearing * target_fraction < start.x) {
-            // Glyph extends left of the start, like the first letter being
-            // "j", which has a negative left bearing.
-            //
-            // Shift the whole line over so it starts at x_start.  textSize()
-            // includes this extra space.
-
-            //std.debug.print("moving x from {d} to {d}\n", .{ x, x_start - gi.leftBearing * target_fraction });
-            start.x -= gi.leftBearing * target_fraction;
-            if (cw.snap_to_pixels) start.x = @round(start.x);
-            x = start.x;
-        }
 
         const nextx = x + adv * target_fraction;
         const leftx = x + gi.leftBearing * target_fraction;

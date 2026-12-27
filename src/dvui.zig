@@ -3751,7 +3751,7 @@ pub fn groupBox(src: std.builtin.SourceLocation, label_str: []const u8, opts: Op
         .label = .{ .text = label_str },
     }).override(opts);
 
-    const text_size = options.fontGet().textSize(label_str);
+    const text_size = options.fontGet().textSize(label_str).size;
 
     // Offset top margin and padding to account for label
     options.margin.?.y += @max(text_size.h / 2 - options.borderGet().y / 2, 0);
@@ -5695,7 +5695,7 @@ pub fn textEntryColor(src: std.builtin.SourceLocation, init_opts: TextEntryColor
 
     var options = defaults.override(opts);
     if (options.min_size_content == null) {
-        options = options.override(.{ .min_size_content = opts.fontGet().textSize(if (init_opts.allow_alpha) "#DDDDDDDD" else "#DDDDDD") });
+        options = options.override(.{ .min_size_content = opts.fontGet().textSize(if (init_opts.allow_alpha) "#DDDDDDDD" else "#DDDDDD").size });
     }
 
     const id = dvui.parentGet().extendId(src, opts.idExtra());

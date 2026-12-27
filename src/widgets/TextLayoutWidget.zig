@@ -1691,12 +1691,12 @@ fn addTextExInner(self: *TextLayoutWidget, text_in: []const u8, action: AddTextE
             .end_idx = &end,
             .kern_out = &kern_buf,
             .ascent_out = &ascent,
-        });
+        }).size;
 
         // ensure we always get at least 1 codepoint so we make progress
         if (end == 0) {
             end = std.unicode.utf8ByteSequenceLength(txt[0]) catch 1;
-            s = font.textSizeEx(txt[0..end], .{ .kerning = self.kerning });
+            s = font.textSizeEx(txt[0..end], .{ .kerning = self.kerning }).size;
         }
 
         self.newline = (txt[end - 1] == '\n');
@@ -1714,7 +1714,7 @@ fn addTextExInner(self: *TextLayoutWidget, text_in: []const u8, action: AddTextE
                 const spaceIdx = std.mem.findLastLinear(u8, txt[0 .. end + 1], " ");
                 if (spaceIdx) |si| {
                     end = si + 1;
-                    s = font.textSizeEx(txt[0..end], .{ .kerning = self.kerning, .kern_in = &kern_buf });
+                    s = font.textSizeEx(txt[0..end], .{ .kerning = self.kerning, .kern_in = &kern_buf }).size;
                     break :blk; // this part will fit
                 }
 
@@ -1865,12 +1865,12 @@ fn addTextExInner(self: *TextLayoutWidget, text_in: []const u8, action: AddTextE
         // record screen position of selection for touch editing (use s for
         // height in case we are calling textSize with an empty slice)
         if (self.selection.start >= self.bytes_seen and self.selection.start <= self.bytes_seen + end) {
-            const start_off = font.textSize(txt[0..self.selection.start -| self.bytes_seen]);
+            const start_off = font.textSize(txt[0..self.selection.start -| self.bytes_seen]).size;
             self.sel_start_r_new = .{ .x = self.insert_pt.x + start_off.w, .y = self.insert_pt.y, .w = 1, .h = self.current_line_height };
         }
 
         if (self.selection.end >= self.bytes_seen and self.selection.end <= self.bytes_seen + end) {
-            const end_off = font.textSize(txt[0..self.selection.end -| self.bytes_seen]);
+            const end_off = font.textSize(txt[0..self.selection.end -| self.bytes_seen]).size;
             self.sel_end_r_new = .{ .x = self.insert_pt.x + end_off.w, .y = self.insert_pt.y, .w = 1, .h = self.current_line_height };
         }
 
@@ -1878,7 +1878,7 @@ fn addTextExInner(self: *TextLayoutWidget, text_in: []const u8, action: AddTextE
             std.debug.assert(self.selection.cursor >= self.bytes_seen);
             const cursor_offset = self.selection.cursor - self.bytes_seen;
             const text_to_cursor = txt[0..cursor_offset];
-            const size = font.textSize(text_to_cursor);
+            const size = font.textSize(text_to_cursor).size;
             self.cursor_rect = Rect{ .x = self.insert_pt.x + size.w, .y = vrect.y, .w = 1, .h = vrect.h };
 
             self.selMoveText(text_to_cursor, self.bytes_seen);
