@@ -568,8 +568,8 @@ test "DOCIMG synthetic bold from a family with only a regular face" {
 
         fn frame() !dvui.App.Result {
             if (synthetic_font.withWeight(.normal).findSource() == null) try dvui.addFont(family, @embedFile("fonts/bitstream-vera/Vera.ttf"), null);
-            regular = regular_font.textSize("Bold");
-            synthetic = synthetic_font.textSize("Bold");
+            regular = regular_font.textSize("Bold").size;
+            synthetic = synthetic_font.textSize("Bold").size;
 
             var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .background = true, .style = .window });
             defer box.deinit();
