@@ -304,10 +304,9 @@ pub fn textSize(self: Font, text: []const u8) TextSize {
             // this assumes left alignment for the lines
             ret.bleed.x = @max(ret.bleed.x, s.bleed.x);
 
-            if ((s.size.w + s.bleed.w) > (ret.size.w + ret.bleed.w)) {
-                ret.size.w = s.size.w;
-                ret.bleed.w = s.bleed.w;
-            }
+            const max_bleed = @max(ret.size.w + ret.bleed.w, s.size.w + s.bleed.w);
+            ret.size.w = @max(ret.size.w, s.size.w);
+            ret.bleed.w = max_bleed - ret.size.w;
         }
 
         end += end_idx;
