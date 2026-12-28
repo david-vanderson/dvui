@@ -264,37 +264,50 @@ pub fn lineHeight(self: Font) f32 {
 }
 
 pub fn sizeM(self: Font, wide: f32, tall: f32) Size {
-    const msize: Size = self.textSize("M");
+    const msize = self.textSize("M").size;
     return .{ .w = msize.w * wide, .h = msize.h * tall };
 }
 
-/// handles multiple lines
+/// Handles multiple lines.
 ///
 /// Only valid between `Window.begin`and `Window.end`.
-pub fn textSize(self: Font, text: []const u8) Size {
+pub fn textSize(self: Font, text: []const u8) TextSize {
     if (text.len == 0) {
         // just want the normal text height
-        return .{ .w = 0, .h = self.textHeight() };
+        return .{ .size = .{ .w = 0, .h = self.textHeight() } };
     }
 
-    var ret = Size{};
+    var ret: TextSize = .{};
 
-    var line_height_adj: f32 = 0.0;
     var end: usize = 0;
     while (end < text.len) {
-        if (end > 0) {
-            ret.h += line_height_adj;
-        }
-
         var end_idx: usize = undefined;
         var s = self.textSizeEx(text[end..], .{ .end_idx = &end_idx, .end_metric = .before });
-        if (self.line_height_factor >= 1.0) {
-            line_height_adj = s.h * (self.line_height_factor - 1.0);
-        } else {
-            s.h *= self.line_height_factor;
+
+        if (self.line_height_factor < 1.0) {
+            s.size.h *= self.line_height_factor;
         }
-        ret.h += s.h;
-        ret.w = @max(ret.w, s.w);
+
+        if (end == 0) {
+            // first line
+            ret = s;
+        } else {
+            ret.size.h += s.size.h;
+
+            if (self.line_height_factor >= 1.0) {
+                ret.size.h += s.size.h * (self.line_height_factor - 1.0);
+            }
+
+            // ignore bleed between lines, but update bottom bleed
+            ret.bleed.h = s.bleed.h;
+
+            // this assumes left alignment for the lines
+            ret.bleed.x = @max(ret.bleed.x, s.bleed.x);
+
+            const max_bleed = @max(ret.size.w + ret.bleed.w, s.size.w + s.bleed.w);
+            ret.size.w = @max(ret.size.w, s.size.w);
+            ret.bleed.w = max_bleed - ret.size.w;
+        }
 
         end += end_idx;
     }
@@ -317,10 +330,37 @@ pub const TextSizeOptions = struct {
     ascent_out: ?*f32 = null,
 };
 
+pub const TextSize = struct {
+    /// Logical size of the glyphs. Some parts of glyphs might draw outside, that info is in `bleed`.
+    ///
+    /// Usually you want this, but `visual` will pad by `bleed` to give the full visual size.
+    size: Size = .{},
+
+    /// How much the glyphs would draw outside the logical `size` on each edge.
+    /// * bleed values are never negative
+    /// * x > 0 usually means the first glyph had a negative left bearing (like "j")
+    /// * y > 0 usually means diacritical or accent marks (like "É")
+    /// * w > 0 is rare, sometimes a glyph like underscore extends a bit beyond its advance
+    /// * h > 0 is rare, a glyph like vertical bar extending just below the font descent
+    bleed: Rect = .{},
+
+    /// Size of the text ignoring glyphs drawing outside normal boundaries.
+    pub fn visual(self: *const TextSize) Size {
+        return self.size.pad(self.bleed);
+    }
+
+    pub fn scale(self: *const TextSize, s: f32) TextSize {
+        return .{
+            .size = self.size.scale(s, Size),
+            .bleed = self.bleed.scale(s, Rect),
+        };
+    }
+};
+
 /// textSizeEx always stops at a newline, use textSize to get multiline sizes
 ///
 /// Only valid between `Window.begin`and `Window.end`.
-pub fn textSizeEx(self: Font, text: []const u8, opts: TextSizeOptions) Size {
+pub fn textSizeEx(self: Font, text: []const u8, opts: TextSizeOptions) TextSize {
     // ask for a font that matches the natural display pixels so we get a more
     // accurate size
     const ss = dvui.parentGet().screenRectScale(Rect{}).s;
@@ -332,7 +372,7 @@ pub fn textSizeEx(self: Font, text: []const u8, opts: TextSizeOptions) Size {
     if (ask_size == 0.0) {
         // early out here so we don't try to divide by zero later
         if (opts.ascent_out) |ao| ao.* = 0;
-        return Size{};
+        return .{};
     }
 
     const sized_font = self.withSize(ask_size);
@@ -340,7 +380,7 @@ pub fn textSizeEx(self: Font, text: []const u8, opts: TextSizeOptions) Size {
     const cw = dvui.currentWindow();
 
     // might give us a slightly smaller font
-    const fce = dvui.fontCacheGet(sized_font) catch return .{ .w = 10, .h = 10 };
+    const fce = dvui.fontCacheGet(sized_font) catch return .{ .size = .{ .w = 10, .h = 10 } };
 
     // this must be synced with dvui.renderText()
     const target_fraction = if (cw.snap_to_pixels) 1.0 / ss else self.size / fce.em_height;
@@ -352,7 +392,7 @@ pub fn textSizeEx(self: Font, text: []const u8, opts: TextSizeOptions) Size {
     }
     options.kerning = opts.kerning orelse cw.kerning;
 
-    var s = fce.textSizeRaw(cw.gpa, text, options, self.letter_spacing) catch return .{ .w = 10, .h = 10 };
+    var s = fce.textSizeRaw(cw.gpa, text, options, self.letter_spacing) catch return .{ .size = .{ .w = 10, .h = 10 } };
 
     if (opts.ascent_out) |ao| {
         ao.* = fce.ascent;
@@ -363,7 +403,7 @@ pub fn textSizeEx(self: Font, text: []const u8, opts: TextSizeOptions) Size {
     }
 
     // convert size back from font units
-    return s.scale(target_fraction, Size);
+    return s.scale(target_fraction);
 }
 
 pub const Cache = @import("FontCache.zig");
@@ -527,8 +567,8 @@ test "DOCIMG synthetic bold from a family with only a regular face" {
 
         fn frame() !dvui.App.Result {
             if (synthetic_font.withWeight(.normal).findSource() == null) try dvui.addFont(family, @embedFile("fonts/bitstream-vera/Vera.ttf"), null);
-            regular = regular_font.textSize("Bold");
-            synthetic = synthetic_font.textSize("Bold");
+            regular = regular_font.textSize("Bold").size;
+            synthetic = synthetic_font.textSize("Bold").size;
 
             var box = dvui.box(@src(), .{ .dir = .vertical }, .{ .expand = .both, .background = true, .style = .window });
             defer box.deinit();

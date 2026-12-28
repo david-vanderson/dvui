@@ -425,7 +425,7 @@ pub fn init(self: *PlotWidget, src: std.builtin.SourceLocation, init_opts: InitO
         for (yticks.values) |ytick| {
             const tick_str = self.y_axis.formatTick(dvui.currentWindow().lifo(), ytick) catch "";
             defer dvui.currentWindow().lifo().free(tick_str);
-            max_width = @max(max_width, tick_font.textSize(tick_str).w);
+            max_width = @max(max_width, tick_font.textSize(tick_str).size.w);
         }
 
         break :blk max_width;
@@ -554,7 +554,7 @@ pub fn init(self: *PlotWidget, src: std.builtin.SourceLocation, init_opts: InitO
             const tick: Data = .{ .x = self.x_axis.min orelse 0, .y = ytick };
             const tick_str = self.y_axis.formatTick(dvui.currentWindow().lifo(), ytick) catch "";
             defer dvui.currentWindow().lifo().free(tick_str);
-            const tick_str_size = tick_font.textSize(tick_str).scale(self.data_rs.s, Size.Physical);
+            const tick_str_size = tick_font.textSize(tick_str).size.scale(self.data_rs.s, Size.Physical);
 
             const tick_p = self.dataToScreen(tick);
             self.drawTickline(
@@ -601,7 +601,7 @@ pub fn init(self: *PlotWidget, src: std.builtin.SourceLocation, init_opts: InitO
             const tick: Data = .{ .x = xtick, .y = self.y_axis.min orelse 0 };
             const tick_str = self.x_axis.formatTick(dvui.currentWindow().lifo(), xtick) catch "";
             defer dvui.currentWindow().lifo().free(tick_str);
-            const tick_str_size = tick_font.textSize(tick_str).scale(self.data_rs.s, Size.Physical);
+            const tick_str_size = tick_font.textSize(tick_str).size.scale(self.data_rs.s, Size.Physical);
 
             const tick_p = self.dataToScreen(tick);
             self.drawTickline(
@@ -869,7 +869,7 @@ fn hoverLabel(self: *@This(), comptime fmt: []const u8, args: anytype) void {
     const str = std.fmt.allocPrint(dvui.currentWindow().lifo(), fmt, args) catch "";
     // NOTE: Always calling free is safe because fallback is a 0 len slice, which is ignored
     defer dvui.currentWindow().lifo().free(str);
-    const size: Size = (dvui.Options{}).fontGet().textSize(str);
+    const size = (dvui.Options{}).fontGet().textSize(str).size;
     p.x -= size.w / 2;
     const padding = dvui.LabelWidget.defaults.paddingGet();
     p.y -= size.h + padding.y + padding.h + 8;

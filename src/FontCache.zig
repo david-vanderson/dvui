@@ -557,17 +557,16 @@ pub const Entry = struct {
         text: []const u8,
         opts: Font.TextSizeOptions,
         letter_spacing: f32,
-    ) std.mem.Allocator.Error!Size {
+    ) std.mem.Allocator.Error!dvui.Font.TextSize {
         const mwidth = opts.max_width orelse dvui.max_float_safe;
 
         const snap = dvui.snapToPixels();
         var x: f32 = 0;
         var minx: f32 = 0;
         var maxx: f32 = 0;
+        var maxadv: f32 = 0;
         var miny: f32 = 0;
         var maxy: f32 = self.height;
-        var tw: f32 = 0;
-        var th: f32 = self.height;
 
         var ei: usize = 0;
         var nearest_break: bool = false;
@@ -624,21 +623,15 @@ pub const Entry = struct {
             const raw_adv = if (i == text.len - 1) gi.advance else gi.advance + letter_spacing * self.em_height;
             const adv = if (snap) @round(raw_adv) else raw_adv;
 
-            minx = @min(minx, x + gi.leftBearing);
-            maxx = @max(maxx, x + gi.leftBearing + gi.w);
-            maxx = @max(maxx, x + adv);
-
-            miny = @min(miny, self.ascent - gi.topBearing);
-            maxy = @max(maxy, self.ascent - gi.topBearing + gi.h);
-
-            if ((maxx - minx) > mwidth) {
+            // check if we want to include this glyph before updating stats
+            if ((x + adv) > mwidth) {
                 switch (opts.end_metric) {
                     .before => break, // went too far
                     .nearest => {
-                        if ((maxx - minx) - mwidth >= mwidth - tw) {
-                            break; // current one is closest
+                        if ((x + adv) - mwidth >= mwidth - x) {
+                            break; // last glyph is closest
                         } else {
-                            // get the next glyph and then break
+                            // get the current glyph and then break
                             nearest_break = true;
                         }
                     },
@@ -646,17 +639,19 @@ pub const Entry = struct {
             }
 
             // record that we processed this codepoint
-            ei += cplen;
+            minx = @min(minx, x + gi.leftBearing);
+            maxx = @max(maxx, x + gi.leftBearing + gi.w);
+            maxadv = @max(maxadv, x + adv);
+            maxx = @max(maxx, x + adv);
 
-            // update space taken by glyph
-            tw = maxx - minx;
-            th = maxy - miny;
+            miny = @min(miny, self.ascent - gi.topBearing);
+            maxy = @max(maxy, self.ascent - gi.topBearing + gi.h);
+
+            ei += cplen;
             x += adv;
 
             if (nearest_break) break;
         }
-
-        // TODO: xstart and ystart
 
         if (opts.end_idx) |endout| {
             endout.* = ei;
@@ -673,6 +668,14 @@ pub const Entry = struct {
         }
 
         //std.debug.print("textSizeRaw size {d} for \"{s}\" {d}x{d} {d}\n", .{ self.size, text, tw, th, ei });
-        return Size{ .w = tw, .h = th };
+        return .{
+            .size = .{ .w = maxadv, .h = self.height },
+            .bleed = .{
+                .x = -minx,
+                .y = -miny,
+                .w = maxx - maxadv,
+                .h = maxy - self.height,
+            },
+        };
     }
 };
