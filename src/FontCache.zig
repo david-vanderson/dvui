@@ -623,6 +623,22 @@ pub const Entry = struct {
             const raw_adv = if (i == text.len - 1) gi.advance else gi.advance + letter_spacing * self.em_height;
             const adv = if (snap) @round(raw_adv) else raw_adv;
 
+            // check if we want to include this glyph before updating stats
+            if ((x + adv) > mwidth) {
+                switch (opts.end_metric) {
+                    .before => break, // went too far
+                    .nearest => {
+                        if ((x + adv) - mwidth >= mwidth - x) {
+                            break; // last glyph is closest
+                        } else {
+                            // get the current glyph and then break
+                            nearest_break = true;
+                        }
+                    },
+                }
+            }
+
+            // record that we processed this codepoint
             minx = @min(minx, x + gi.leftBearing);
             maxx = @max(maxx, x + gi.leftBearing + gi.w);
             maxadv = @max(maxadv, x + adv);
@@ -631,21 +647,6 @@ pub const Entry = struct {
             miny = @min(miny, self.ascent - gi.topBearing);
             maxy = @max(maxy, self.ascent - gi.topBearing + gi.h);
 
-            if (maxadv > mwidth) {
-                switch (opts.end_metric) {
-                    .before => break, // went too far
-                    .nearest => {
-                        if (maxadv - mwidth >= mwidth - x) {
-                            break; // current one is closest
-                        } else {
-                            // get the next glyph and then break
-                            nearest_break = true;
-                        }
-                    },
-                }
-            }
-
-            // record that we processed this codepoint
             ei += cplen;
             x += adv;
 
