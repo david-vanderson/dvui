@@ -281,6 +281,12 @@ pub fn borderAndBackground(self: *const WidgetData, opts: struct {
 }
 
 pub fn focusBorder(self: *const WidgetData) void {
+    if (dvui.focusVisible()) self.focusBorderAlways();
+}
+
+/// Draws the focus ring however the focus came, also after a click.
+/// Use this only for text-entry widgets.
+pub fn focusBorderAlways(self: *const WidgetData) void {
     if (self.visible()) {
         const rs = self.borderRectScale();
         const thick = 2 * rs.s;

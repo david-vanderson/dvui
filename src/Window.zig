@@ -99,6 +99,14 @@ theme: Theme,
 /// Used by `dvui.dialog` for button order of Ok and Cancel.
 button_order: dvui.enums.DialogButtonOrder = .cancel_ok,
 
+/// Whether the focus last moved by the keyboard: a key or a text, or a move
+/// made by the program while the last input was a key.  A press of any
+/// pointer makes it false.
+focus_by_keyboard: bool = false,
+/// Whether the last input added was a key (down or repeat, not a modifier
+/// alone) and not a press of a pointer.
+input_by_keyboard: bool = false,
+
 /// Uses `gpa` allocator
 min_sizes: dvui.TrackingAutoHashMap(Id, Size, .put_only, void) = .empty,
 /// Uses `gpa` allocator
@@ -587,6 +595,7 @@ pub fn focusWidget(self: *Self, id: ?Id, subwindow_id: ?Id, event_num: ?u16) voi
     if (self.subwindows.get(swid)) |sw| {
         if (sw.focused_widget_id == id) return;
         sw.focused_widget_id = id;
+        self.focus_by_keyboard = self.byKeyboard(event_num);
         if (event_num) |en| {
             self.focusEvents(en, sw.focused_widget_id);
         }
@@ -651,12 +660,28 @@ pub fn focusSubwindow(self: *Self, subwindow_id: ?Id, event_num: ?u16) void {
     if (self.subwindows.focused_id == winId) return;
 
     self.subwindows.focused_id = winId;
+    self.focus_by_keyboard = self.byKeyboard(event_num);
     self.refreshWindow(@src(), null);
     if (event_num) |en| {
         if (self.subwindows.focused()) |sw| {
             self.focusEvents(en, sw.focused_widget_id);
         }
     }
+}
+
+/// True if the focus move caused by event `event_num` came from the keyboard,
+/// meaning the event is a key or text event.  If `event_num` is null or is not
+/// among this frame's events, returns whether the last input was a key.
+fn byKeyboard(self: *const Self, event_num: ?u16) bool {
+    if (event_num) |en| {
+        for (self.events.items) |e| {
+            if (e.num == en) return switch (e.evt) {
+                .key, .text => true,
+                .mouse, .window, .app => false,
+            };
+        }
+    }
+    return self.input_by_keyboard;
 }
 
 // Only for keyboard events
@@ -713,6 +738,7 @@ pub fn addEventKey(self: *Self, event: Event.Key) std.mem.Allocator.Error!bool {
     self.positionMouseEventRemove();
 
     self.modifiers = event.mod;
+    if (event.action != .up and !event.code.isModifier()) self.input_by_keyboard = true;
 
     self.event_num += 1;
     try self.events.append(self.arena(), Event{
@@ -930,6 +956,10 @@ pub fn addEventPointer(self: *Self, opts: AddEventPointerOptions) std.mem.Alloca
     const target_id = opts.target_id orelse self.captureId(bb);
     const winId = self.subwindows.windowFor(self.mouse_pt);
 
+    if (opts.action == .press) {
+        self.input_by_keyboard = false;
+        self.focus_by_keyboard = false;
+    }
     if (opts.action == .press and bb.pointer()) {
         _ = try self.addEventFocus(.{ .pt = self.mouse_pt, .button = bb });
     }
