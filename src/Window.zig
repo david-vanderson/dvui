@@ -57,6 +57,17 @@ dragging: dvui.Dragging = .{},
 /// Press-and-hold duration before a context menu opens from touch or long click.
 hold_menu_duration_ns: i128 = 500_000_000,
 
+/// Longest time between two presses of a button that makes them one run of
+/// clicks, as a double click.  A backend that knows the system's sets it.  See
+/// `dvui.Event.Mouse.clicks`.
+click_interval_ns: i128 = 500 * std.time.ns_per_ms,
+/// Farthest, in natural pixels along each axis, a press may be from the one
+/// before to be in its run of clicks.  A backend that knows the system's sets
+/// it.  See `dvui.Event.Mouse.clicks`.
+click_distance: f32 = 5,
+/// The run of clicks the last press began or went on with.
+click_run: ClickRun = .{},
+
 frame_time_ns: i128 = 0,
 loop_wait_target: ?i128 = null,
 loop_wait_target_can_interrupt: bool = false,
@@ -893,7 +904,49 @@ pub const AddEventPointerOptions = struct {
     action: Event.Mouse.Action,
     xynorm: ?Point = null,
     target_id: ?dvui.Id = null,
+    /// For a press or a release, the system's count of the click, as SDL's
+    /// `clicks`.  `null` has dvui count it.  See `dvui.Event.Mouse.clicks`.
+    clicks: ?u8 = null,
 };
+
+/// The presses of one button in one place, each within
+/// `click_interval_ns` of the one before.
+pub const ClickRun = struct {
+    button: dvui.enums.Button = .none,
+    /// 0 before the first press.
+    count: u8 = 0,
+    time_ns: i128 = 0,
+    pt: Point.Physical = .{},
+};
+
+/// The count of a press or a release of `button` at `pt`, `clicks` where the
+/// system gave it.  A press begins a run or goes on with it.
+fn clickCount(
+    self: *Self,
+    action: Event.Mouse.Action,
+    button: dvui.enums.Button,
+    pt: Point.Physical,
+    clicks: ?u8,
+) u8 {
+    const run = self.click_run;
+    switch (action) {
+        .press => {
+            const now = self.backend.nanoTime();
+            const d = pt.diff(run.pt).scale(1 / self.natural_scale, Point.Natural);
+            const goes_on = run.count > 0 and run.button == button and
+                now - run.time_ns <= self.click_interval_ns and
+                @abs(d.x) <= self.click_distance and @abs(d.y) <= self.click_distance;
+            const count = clicks orelse if (goes_on) run.count +| 1 else 1;
+            self.click_run = .{ .button = button, .count = count, .time_ns = now, .pt = pt };
+            return count;
+        },
+        .release => {
+            if (clicks) |given| return given;
+            return if (run.button == button and run.count > 0) run.count else 1;
+        },
+        else => return 0,
+    }
+}
 
 /// Add a touch up/down event.  This is similar to addEventMouseButton but
 /// also includes a normalized (0-1) touch point.
@@ -936,6 +989,8 @@ pub fn addEventPointer(self: *Self, opts: AddEventPointerOptions) std.mem.Alloca
 
     self.positionMouseEventRemove();
 
+    const clicks = self.clickCount(opts.action, bb, self.mouse_pt, opts.clicks);
+
     self.event_num += 1;
     try self.events.append(self.arena(), Event{
         .num = self.event_num,
@@ -945,6 +1000,7 @@ pub fn addEventPointer(self: *Self, opts: AddEventPointerOptions) std.mem.Alloca
                 .action = opts.action,
                 .button = bb,
                 .mod = self.modifiers,
+                .clicks = clicks,
                 .p = self.mouse_pt,
                 .floating_win = winId,
             },
@@ -2068,6 +2124,84 @@ test "renderStats and frameTiming are populated after a frame" {
     try std.testing.expect(ft.build_ns > 0);
     try std.testing.expect(ft.render_ns > 0);
     try std.testing.expect(ft.total_ns >= ft.build_ns + ft.render_ns);
+}
+
+/// Adds a press or a release and gives the count of its click.
+fn testClick(win: *Self, button: dvui.enums.Button, action: Event.Mouse.Action, clicks: ?u8) !u8 {
+    _ = try win.addEventPointer(.{ .button = button, .action = action, .clicks = clicks });
+    var i = win.events.items.len;
+    while (i > 0) {
+        i -= 1;
+        const e = win.events.items[i];
+        if (e.evt == .mouse and std.meta.activeTag(e.evt.mouse.action) == std.meta.activeTag(action)) {
+            return e.evt.mouse.clicks;
+        }
+    }
+    return error.TestUnexpectedResult;
+}
+
+test "a press in the place of the one before goes on with its run of clicks" {
+    var t = try dvui.testing.init(.{});
+    defer t.deinit();
+    const win = t.window;
+    const scale = win.natural_scale;
+
+    _ = try win.addEventMouseMotion(.{ .pt = .{ .x = 100, .y = 100 } });
+    for (1..4) |n| {
+        try std.testing.expectEqual(n, try testClick(win, .left, .press, null));
+        try std.testing.expectEqual(n, try testClick(win, .left, .release, null));
+    }
+
+    // as far as click_distance is still the place
+    _ = try win.addEventMouseMotion(.{ .pt = .{ .x = 100 + win.click_distance * scale, .y = 100 } });
+    try std.testing.expectEqual(4, try testClick(win, .left, .press, null));
+    // the place is the press before's
+    const far = 100 + (2 * win.click_distance + 1) * scale;
+    _ = try win.addEventMouseMotion(.{ .pt = .{ .x = far, .y = 100 } });
+    try std.testing.expectEqual(1, try testClick(win, .left, .press, null));
+
+    // another button begins a run of its own
+    try std.testing.expectEqual(1, try testClick(win, .right, .press, null));
+    try std.testing.expectEqual(1, try testClick(win, .right, .release, null));
+    try std.testing.expectEqual(1, try testClick(win, .left, .press, null));
+
+    // the other actions have no count
+    _ = try win.addEventMouseMotion(.{ .pt = .{ .x = 10, .y = 10 } });
+    const last = win.events.items[win.events.items.len - 1];
+    try std.testing.expectEqual(0, last.evt.mouse.clicks);
+}
+
+test "a press past click_interval_ns begins a run of clicks" {
+    var t = try dvui.testing.init(.{});
+    defer t.deinit();
+    const win = t.window;
+
+    switch (dvui.backend.kind) {
+        .testing => {
+            // the testing backend's clock goes on with each read of it
+            const first = t.backend.time;
+            try std.testing.expectEqual(1, try testClick(win, .left, .press, null));
+            try std.testing.expectEqual(1, try testClick(win, .left, .release, null));
+            t.backend.time = first + win.click_interval_ns;
+            try std.testing.expectEqual(2, try testClick(win, .left, .press, null));
+            try std.testing.expectEqual(2, try testClick(win, .left, .release, null));
+            t.backend.time += win.click_interval_ns + 1;
+            try std.testing.expectEqual(1, try testClick(win, .left, .press, null));
+        },
+        else => return error.SkipZigTest,
+    }
+}
+
+test "the count a backend gives is the count of the click" {
+    var t = try dvui.testing.init(.{});
+    defer t.deinit();
+    const win = t.window;
+
+    try std.testing.expectEqual(2, try testClick(win, .left, .press, 2));
+    try std.testing.expectEqual(2, try testClick(win, .left, .release, 2));
+    // a press dvui counts goes on from the system's count
+    try std.testing.expectEqual(3, try testClick(win, .left, .press, null));
+    try std.testing.expectEqual(3, try testClick(win, .left, .release, null));
 }
 
 test {
