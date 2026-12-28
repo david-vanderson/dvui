@@ -19,6 +19,8 @@ drag_button: ?dvui.enums.Button = null,
 drag_ending: bool = false,
 branch_size: Size = .{},
 current_branch_focus_id: ?dvui.Id = null,
+/// The count of branches installed and not yet deinit, which is the level of the next branch.
+depth: usize = 0,
 init_options: InitOptions = undefined,
 group: dvui.FocusGroupWidget = undefined,
 
@@ -241,6 +243,7 @@ pub const Branch = struct {
         ret.name = null;
         ret.role = null;
         ret.label = null;
+        ret.access = null;
         return ret;
     }
 
@@ -257,6 +260,9 @@ pub const Branch = struct {
         self.tree = reorder;
         self.init_options = init_opts;
         self.options = defaults.override(opts);
+        var access = self.options.access orelse Options.Access{};
+        if (access.level == null) access.level = reorder.depth;
+        self.options.access = access;
         self.wd = WidgetData.init(src, .{}, wrapOuter(self.options).override(.{ .rect = .{} }));
         self.expanded = if (dvui.dataGet(null, self.wd.id, "_expanded", bool)) |e| e else init_opts.expanded;
     }
@@ -344,6 +350,7 @@ pub const Branch = struct {
 
         self.parent_focus_id = self.tree.current_branch_focus_id;
         self.tree.current_branch_focus_id = self.button.data().id;
+        self.tree.depth += 1;
 
         self.hbox.init(@src(), .{ .dir = .horizontal }, .{ .expand = .both });
 
@@ -451,6 +458,7 @@ pub const Branch = struct {
         }
 
         self.can_expand = true;
+        if (self.data().accesskit_node()) |ak_node| AccessKit.nodeSetExpanded(ak_node, self.expanded);
 
         return self.expanded;
     }
@@ -530,10 +538,45 @@ pub const Branch = struct {
         self.data().minSizeReportToParent();
 
         self.tree.current_branch_focus_id = self.parent_focus_id;
+        self.tree.depth -= 1;
         dvui.parentReset(self.data().id, self.data().parent);
     }
 };
 
 test {
     @import("std").testing.refAllDecls(@This());
+}
+
+test "a branch is told its level in the tree, and keeps a level its options give" {
+    var t = try dvui.testing.init(.{});
+    defer t.deinit();
+
+    const T = struct {
+        var levels: [4]?usize = @splat(null);
+
+        fn frame() !dvui.App.Result {
+            var outline = TreeWidget.tree(@src(), .{ .enable_reordering = false }, .{});
+            defer outline.deinit();
+            for (0..2) |i| {
+                const top = outline.branch(@src(), .{ .expanded = true }, .{ .id_extra = i });
+                defer top.deinit();
+                levels[i] = top.options.access.?.level;
+                dvui.labelNoFmt(@src(), "top", .{}, .{});
+                if (top.expander(@src(), .{}, .{})) {
+                    const under = outline.branch(@src(), .{}, .{});
+                    defer under.deinit();
+                    levels[2] = under.options.access.?.level;
+                    dvui.labelNoFmt(@src(), "under", .{}, .{});
+                }
+            }
+            const given = outline.branch(@src(), .{}, .{ .access = .{ .level = 7 } });
+            defer given.deinit();
+            levels[3] = given.options.access.?.level;
+            dvui.labelNoFmt(@src(), "given", .{}, .{});
+            return .ok;
+        }
+    };
+
+    try dvui.testing.settle(T.frame);
+    try std.testing.expectEqual([4]?usize{ 0, 0, 1, 7 }, T.levels);
 }

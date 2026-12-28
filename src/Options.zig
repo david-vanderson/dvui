@@ -27,6 +27,11 @@ role: ?dvui.AccessKit.Role = null,
 /// Accessibility label, either another widget or text.
 label: ?LabelOpts = null,
 
+/// Accessibility state beyond `role` and `label`: the widget's place among the
+/// items of a list or a tree, and whether it is selected or expanded.  Draws
+/// nothing.  Read where `role` gives the widget a node.
+access: ?Access = null,
+
 /// Pass a pointer to get a copy of the widget's `data` when `register` was
 /// called.  Useful for getting id/rect info out of a higher-level function.
 data_out: ?*dvui.WidgetData = null,
@@ -111,6 +116,42 @@ background: ?bool = null,
 box_shadow: ?BoxShadow = null,
 
 const ColorOrGradient = dvui.ColorOrGradient;
+
+/// What a screen reader is told of a widget beyond its role and label.  Each
+/// field that is null tells nothing.
+///
+/// A list that draws only the rows in view gives its widget `set_size`, the
+/// count of all its rows, and each row drawn its `position`, so a screen reader
+/// says "row 5,000 of 10,000" of a row among thirty drawn.  The roles that
+/// select are `.list_box` with `.list_box_option` rows, and `.tree` with
+/// `.tree_item` rows.
+///
+/// Each frame tells the state anew, and the screen reader is told of a change
+/// from the frame before, as of a row selected.
+pub const Access = struct {
+    /// Of an item: whether it is selected.  Null for an item that can't be
+    /// selected; false for one that can and isn't.
+    selected: ?bool = null,
+
+    /// Of an item that holds others, as a branch of a tree, or a control that
+    /// shows more: whether it is expanded.  Null for one that does neither.
+    expanded: ?bool = null,
+
+    /// Of an item of a tree: its depth, 0 for an item at the top.
+    level: ?usize = null,
+
+    /// Of an item: its place among the items of its set, from 0, those not
+    /// drawn counted.
+    position: ?usize = null,
+
+    /// Of a widget that holds a set of items, a list or the items under a
+    /// branch: the count of its items, those not drawn among them.  The items
+    /// of a set take its size from the nearest widget around them that has one.
+    set_size: ?usize = null,
+
+    /// Of a widget that holds a set of items: whether several can be selected.
+    multiselectable: bool = false,
+};
 
 pub const LabelOpts = union(enum) {
     /// Use the label from a different widget.  This is preferred if there is a
@@ -391,6 +432,7 @@ pub fn strip(self: *const Options) Options {
         .box_shadow = null,
         .role = null,
         .label = null,
+        .access = null,
 
         // ignore defaults of internal widgets
         .margin = Rect{},
