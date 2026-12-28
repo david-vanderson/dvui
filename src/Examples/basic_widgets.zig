@@ -1,6 +1,8 @@
 var checkbox_gray: bool = true;
 var checkbox_enabled: bool = true;
 var checkbox_bool: bool = false;
+var checkbox_items = [_]bool{ true, false };
+var checkbox_clicked: ?dvui.CheckState = null;
 var slider_vector_array = [_]f32{ 0, 1, 2 };
 var slider_val: f32 = 0.0;
 var slider_entry_val: f32 = 0.05;
@@ -95,6 +97,8 @@ pub fn basicWidgets() void {
     }
 
     _ = dvui.checkbox(@src(), &checkbox_bool, "Checkbox", .{});
+
+    checkboxThreeStates();
 
     {
         var hbox = dvui.box(@src(), .{ .dir = .horizontal }, .{});
@@ -395,8 +399,68 @@ pub fn dropdownAdvanced() void {
     }
 }
 
+/// A checkbox of three states over two of two: it is mixed while they differ,
+/// and a click on it sets both to what it leaves.
+fn checkboxThreeStates() void {
+    var all: dvui.CheckState = if (checkbox_items[0] != checkbox_items[1]) .mixed else .fromBool(checkbox_items[0]);
+
+    var hbox = dvui.box(@src(), .{ .dir = .horizontal }, .{});
+    defer hbox.deinit();
+
+    if (dvui.checkboxState(@src(), &all, "Both", .{ .tag = "checkbox-both" })) {
+        checkbox_items = @splat(all == .on);
+        checkbox_clicked = all;
+    }
+    for (&checkbox_items, 0..) |*item, i| {
+        const label = if (i == 0) "First" else "Second";
+        const name = if (i == 0) "checkbox-first" else "checkbox-second";
+        if (dvui.checkbox(@src(), item, label, .{ .id_extra = i, .tag = name })) {
+            checkbox_clicked = .fromBool(item.*);
+        }
+    }
+    if (checkbox_clicked) |state| {
+        dvui.label(@src(), "Clicked: {t}", .{state}, .{ .gravity_y = 0.5 });
+    }
+}
+
 test {
     @import("std").testing.refAllDecls(@This());
+}
+
+test "the example's checkbox of both is mixed while the two differ, and a click reports what it left" {
+    var t = try dvui.testing.init(.{});
+    defer t.deinit();
+
+    const T = struct {
+        fn frame() !dvui.App.Result {
+            checkboxThreeStates();
+            return .ok;
+        }
+        fn clickOn(name: []const u8) !void {
+            try dvui.testing.moveTo(name);
+            try dvui.testing.click(.left);
+            _ = try dvui.testing.step(frame);
+        }
+    };
+
+    checkbox_items = .{ true, false };
+    checkbox_clicked = null;
+    try dvui.testing.settle(T.frame);
+
+    try T.clickOn("checkbox-both");
+    try std.testing.expectEqual([2]bool{ true, true }, checkbox_items);
+    try std.testing.expectEqual(dvui.CheckState.on, checkbox_clicked);
+
+    try T.clickOn("checkbox-both");
+    try std.testing.expectEqual([2]bool{ false, false }, checkbox_items);
+    try std.testing.expectEqual(dvui.CheckState.off, checkbox_clicked);
+
+    try T.clickOn("checkbox-second");
+    try std.testing.expectEqual([2]bool{ false, true }, checkbox_items);
+    try std.testing.expectEqual(dvui.CheckState.on, checkbox_clicked);
+
+    try T.clickOn("checkbox-both");
+    try std.testing.expectEqual([2]bool{ true, true }, checkbox_items);
 }
 
 test "DOCIMG basic_widgets" {
