@@ -40,6 +40,9 @@ winId: dvui.Id,
 focused: bool = false,
 activePt: Point.Natural = .{},
 hold: HoldState = .{},
+/// The widget of this subwindow that had the focus as the menu opened, which
+/// gets it back as the menu closes.
+prev_focus: ?dvui.Id = null,
 
 /// It's expected to call this when `self` is `undefined`
 pub fn init(self: *ContextWidget, src: std.builtin.SourceLocation, init_opts: InitOptions, opts: Options) void {
@@ -57,6 +60,9 @@ pub fn init(self: *ContextWidget, src: std.builtin.SourceLocation, init_opts: In
 
     if (dvui.dataGet(null, self.data().id, "_activePt", Point.Natural)) |a| {
         self.activePt = a;
+    }
+    if (dvui.dataGet(null, self.data().id, "_prevFocus", dvui.Id)) |p| {
+        self.prev_focus = p;
     }
     if (dvui.dataGet(null, self.data().id, "_hold", HoldState)) |h| {
         self.hold = h;
@@ -76,10 +82,17 @@ pub fn activePoint(self: *ContextWidget) ?Point.Natural {
     return null;
 }
 
+/// Closes the menu.  Where the focus of the subwindow is still the menu's, it
+/// goes back to the widget that had it as the menu opened.
 pub fn close(self: *ContextWidget) void {
     self.focused = false;
     self.hold = .{};
-    dvui.focusWidget(null, self.winId, null);
+    const holds_focus = if (dvui.currentWindow().subwindows.get(self.winId)) |sw|
+        sw.focused_widget_id == self.data().id
+    else
+        false;
+    if (holds_focus) dvui.focusWidget(self.prev_focus, self.winId, null);
+    self.prev_focus = null;
 }
 
 /// Used as a close callback for menus closing
@@ -111,6 +124,8 @@ pub fn minSizeForChild(self: *ContextWidget, s: Size) void {
 }
 
 fn openMenuAt(self: *ContextWidget, physical_pt: Point.Physical, event_num: u16) void {
+    const fid = dvui.focusedWidgetIdInCurrentSubwindow();
+    if (fid != self.data().id) self.prev_focus = fid;
     dvui.focusWidget(self.data().id, null, event_num);
     self.focused = true;
 
@@ -183,7 +198,37 @@ pub fn processEvents(self: *ContextWidget) void {
         self.processEvent(e);
     }
 
+    if (!self.focused) self.processKeys();
+
     self.updateHold();
+}
+
+/// The keys of `Window.keybinds` "context_menu" (the Menu key and Shift+F10)
+/// open the menu where the focused widget lies within our rect, under that
+/// widget.  A key the focused widget handled opens nothing.
+fn processKeys(self: *ContextWidget) void {
+    if (dvui.focusedSubwindowId() != self.winId) return;
+    const fid = dvui.focusedWidgetId() orelse return;
+    const fr = dvui.focusedWidgetRect() orelse return;
+    if (!within(fr, self.init_options.rect)) return;
+
+    for (dvui.events()) |*e| {
+        if (e.handled or e.evt != .key or e.target_widgetId != fid) continue;
+        const ke = e.evt.key;
+        if (ke.action != .down or !ke.matchBind("context_menu")) continue;
+
+        e.handle(@src(), self.data());
+        const visible = fr.intersect(dvui.windowRectPixels());
+        self.openMenuAt(if (visible.empty()) fr.bottomLeft() else visible.bottomLeft(), e.num);
+        return;
+    }
+}
+
+/// Whether `inner` lies within `outer`, give or take a pixel.
+fn within(inner: Rect.Physical, outer: Rect.Physical) bool {
+    const slack = 1;
+    return inner.x >= outer.x - slack and inner.y >= outer.y - slack and
+        inner.x + inner.w <= outer.x + outer.w + slack and inner.y + inner.h <= outer.y + outer.h + slack;
 }
 
 pub fn processEvent(self: *ContextWidget, e: *Event) void {
@@ -210,6 +255,11 @@ pub fn deinit(self: *ContextWidget) void {
     if (self.focused) {
         dvui.dataSet(null, self.data().id, "_activePt", self.activePt);
     }
+    if (self.focused and self.prev_focus != null) {
+        dvui.dataSet(null, self.data().id, "_prevFocus", self.prev_focus.?);
+    } else {
+        dvui.dataRemove(null, self.data().id, "_prevFocus");
+    }
     if (self.hold.pending != .none) {
         dvui.dataSet(null, self.data().id, "_hold", self.hold);
     } else {
@@ -226,4 +276,128 @@ pub fn deinit(self: *ContextWidget) void {
 
 test {
     @import("std").testing.refAllDecls(@This());
+}
+
+const TestPage = struct {
+    var picked: u32 = 0;
+
+    /// A box with a label and a button, its context menu with one item, and a
+    /// button outside the box.
+    fn frame() !dvui.App.Result {
+        {
+            var box = dvui.box(@src(), .{}, .{ .tag = "box", .padding = .all(10) });
+            defer box.deinit();
+            dvui.labelNoFmt(@src(), "label", .{}, .{ .tag = "label" });
+            _ = dvui.button(@src(), "row", .{}, .{ .tag = "row" });
+
+            const ctext = dvui.context(@src(), .{ .rect = box.data().borderRectScale().r }, .{});
+            defer ctext.deinit();
+            if (ctext.activePoint()) |cp| {
+                var fw = dvui.floatingMenu(@src(), .{ .from = Rect.Natural.fromPoint(cp) }, .{});
+                defer fw.deinit();
+                if (dvui.menuItemLabel(@src(), "Pick", .{}, .{ .tag = "item" }) != null) {
+                    picked += 1;
+                    fw.close();
+                }
+            }
+        }
+        _ = dvui.button(@src(), "other", .{}, .{ .tag = "other" });
+        return .ok;
+    }
+
+    fn focus(tag_name: []const u8) !void {
+        dvui.focusWidget((try dvui.testing.tagGet(tag_name)).id, null, null);
+        try dvui.testing.settle(frame);
+    }
+
+    fn menuShown() bool {
+        const item = dvui.tagGet("item") orelse return false;
+        return item.visible;
+    }
+};
+
+test "the Menu key and Shift+F10 open the context menu under the focused widget, Escape gives the focus back" {
+    var t = try dvui.testing.init(.{});
+    defer t.deinit();
+    try dvui.testing.settle(TestPage.frame);
+
+    const keys = [_]struct { code: dvui.enums.Key, mod: dvui.enums.Mod }{
+        .{ .code = .menu, .mod = .none },
+        .{ .code = .f10, .mod = .lshift },
+    };
+    for (keys) |key| {
+        try TestPage.focus("row");
+        try std.testing.expect(!TestPage.menuShown());
+
+        try dvui.testing.pressKey(key.code, key.mod);
+        try dvui.testing.settle(TestPage.frame);
+        try std.testing.expect(TestPage.menuShown());
+        // the menu has the focus, as a menu opened by a click: Down goes to its first item
+        try dvui.testing.expectNotFocused("row");
+        try dvui.testing.pressKey(.down, .none);
+        try dvui.testing.settle(TestPage.frame);
+        try dvui.testing.expectFocused("item");
+
+        // the menu opens under the row, at its left edge
+        const row = (try dvui.testing.tagGet("row")).rect;
+        const item = (try dvui.testing.tagGet("item")).rect;
+        // within the menu's border and padding
+        const near = 16 * dvui.windowNaturalScale();
+        try std.testing.expect(item.y >= row.y + row.h);
+        try std.testing.expect(item.y < row.y + row.h + near);
+        try std.testing.expect(item.x >= row.x);
+        try std.testing.expect(item.x < row.x + near);
+
+        try dvui.testing.pressKey(.escape, .none);
+        try dvui.testing.settle(TestPage.frame);
+        try std.testing.expect(!TestPage.menuShown());
+        try dvui.testing.expectFocused("row");
+    }
+
+    // an item picked by the keyboard closes the menu and gives the focus back
+    TestPage.picked = 0;
+    try dvui.testing.pressKey(.menu, .none);
+    try dvui.testing.settle(TestPage.frame);
+    try dvui.testing.pressKey(.down, .none);
+    try dvui.testing.settle(TestPage.frame);
+    try dvui.testing.pressKey(.enter, .none);
+    try dvui.testing.settle(TestPage.frame);
+    try std.testing.expectEqual(1, TestPage.picked);
+    try std.testing.expect(!TestPage.menuShown());
+    try dvui.testing.expectFocused("row");
+}
+
+test "the keys of the context menu open nothing where the focus is outside its rect, or with other modifiers" {
+    var t = try dvui.testing.init(.{});
+    defer t.deinit();
+    try dvui.testing.settle(TestPage.frame);
+
+    try TestPage.focus("other");
+    try dvui.testing.pressKey(.menu, .none);
+    try dvui.testing.settle(TestPage.frame);
+    try std.testing.expect(!TestPage.menuShown());
+    try dvui.testing.expectFocused("other");
+
+    try TestPage.focus("row");
+    try dvui.testing.pressKey(.f10, .none);
+    try dvui.testing.pressKey(.f10, .lcontrol);
+    try dvui.testing.settle(TestPage.frame);
+    try std.testing.expect(!TestPage.menuShown());
+}
+
+test "a context menu opened by a right click gives the focus back to the widget that had it" {
+    var t = try dvui.testing.init(.{});
+    defer t.deinit();
+    try dvui.testing.settle(TestPage.frame);
+
+    try TestPage.focus("other");
+    try dvui.testing.moveTo("label");
+    try dvui.testing.click(.right);
+    try dvui.testing.settle(TestPage.frame);
+    try std.testing.expect(TestPage.menuShown());
+
+    try dvui.testing.pressKey(.escape, .none);
+    try dvui.testing.settle(TestPage.frame);
+    try std.testing.expect(!TestPage.menuShown());
+    try dvui.testing.expectFocused("other");
 }

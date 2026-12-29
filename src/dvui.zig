@@ -715,6 +715,18 @@ pub fn focusedWidgetId() ?Id {
     return sw.focused_widget_id;
 }
 
+/// Physical border rect of the focused widget of the focused subwindow, as it
+/// was when that widget last registered: this frame where it registered
+/// already, else the frame before.  Null where no widget has the focus, or
+/// where the focused widget has not registered since it got it.
+///
+/// Only valid between `Window.begin`and `Window.end`.
+pub fn focusedWidgetRect() ?Rect.Physical {
+    const fid = focusedWidgetId() orelse return null;
+    const fr = currentWindow().focused_widget_rect orelse return null;
+    return if (fr.id == fid) fr.rect else null;
+}
+
 /// Id of the focused widget (if any) in the current subwindow.
 ///
 /// Only valid between `Window.begin`and `Window.end`.
@@ -3874,7 +3886,11 @@ pub fn textLayout(src: std.builtin.SourceLocation, init_opts: TextLayoutWidget.I
     return ret;
 }
 
-/// Context menu activated by mouse right click and touch "long press" (0.5s).
+/// Context menu activated by mouse right click and touch "long press" (0.5s),
+/// at the pointer, and by the keys of the keybind "context_menu" (the Menu key
+/// and Shift+F10) where the focused widget lies within the rect, under that
+/// widget.  As the menu closes, the focus goes back to the widget that had it
+/// as the menu opened.
 ///
 /// Pass a screen space pixel rect in `init_opts`, then `.activePoint()` says
 /// whether to show a menu.

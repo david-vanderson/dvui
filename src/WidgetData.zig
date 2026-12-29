@@ -128,6 +128,7 @@ pub fn register(self: *WidgetData) void {
     const focused_widget_id = dvui.focusedWidgetId();
     if (self.id == focused_widget_id) {
         cw.last_focused_id_this_frame = self.id;
+        cw.focused_widget_rect = .{ .id = self.id, .rect = self.borderRectScale().r };
 
         if (cw.scroll_to_focused) {
             cw.scroll_to_focused = false;

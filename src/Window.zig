@@ -20,6 +20,9 @@ defer_render_cmds_after: ?*std.ArrayList(dvui.RenderCommand) = null,
 last_focused_id_this_frame: Id = .zero,
 last_focused_id_in_subwindow: Id = .zero,
 last_registered_id_this_frame: Id = .zero,
+/// The widget that had the focus in the focused subwindow when it last
+/// registered, and its physical border rect then.  See `dvui.focusedWidgetRect`.
+focused_widget_rect: ?struct { id: Id, rect: dvui.Rect.Physical } = null,
 scroll_to_focused: bool = false,
 
 /// natural rect telling the backend where our text input box is:
@@ -296,6 +299,16 @@ pub fn init(
 
         try self.keybinds.putNoClobber(self.gpa, "next_widget", .{ .key = .tab, .shift = false });
         try self.keybinds.putNoClobber(self.gpa, "prev_widget", .{ .key = .tab, .shift = true });
+
+        // opens the context menu of the focused widget, see `dvui.context`
+        try self.keybinds.putNoClobber(self.gpa, "context_menu", .{ .key = .menu, .also = "context_menu_1" });
+        try self.keybinds.putNoClobber(self.gpa, "context_menu_1", .{
+            .key = .f10,
+            .shift = true,
+            .control = false,
+            .alt = false,
+            .command = false,
+        });
     }
 
     switch (kb) {
