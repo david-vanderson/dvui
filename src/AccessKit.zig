@@ -248,6 +248,7 @@ pub fn nodeCreateReal(self: *AccessKit, wd: *dvui.WidgetData, role: Role) ?*Node
             },
         }
     }
+    if (wd.options.access) |access| nodeSetAccess(ak_node, access);
     if (wd.options.role == .label) {
         if (self.node_waiting_label) {
             if (self.node_to_label == .zero) {
@@ -273,6 +274,16 @@ pub fn nodeCreateReal(self: *AccessKit, wd: *dvui.WidgetData, role: Role) ?*Node
     };
 
     return ak_node;
+}
+
+/// Hands `access` to the node: each field that is not null, and multiselectable where it is set.
+fn nodeSetAccess(ak_node: *Node, access: dvui.Options.Access) void {
+    if (access.selected) |selected| nodeSetSelected(ak_node, selected);
+    if (access.expanded) |expanded| nodeSetExpanded(ak_node, expanded);
+    if (access.level) |level| nodeSetLevel(ak_node, level);
+    if (access.position) |position| nodeSetPositionInSet(ak_node, position);
+    if (access.set_size) |size| nodeSetSizeOfSet(ak_node, size);
+    if (access.multiselectable) nodeSetMultiselectable(ak_node);
 }
 
 /// Return the node of the nearest parent widget that has a non-null accesskit node.
