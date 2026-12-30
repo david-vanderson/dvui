@@ -706,6 +706,107 @@ pub fn focusWidget(id: ?Id, subwindow_id: ?Id, event_num: ?u16) void {
     currentWindow().focusWidget(id, subwindow_id, event_num);
 }
 
+/// `True` if the focus was last moved by the keyboard. `False` after a click or touch.
+/// Widgets only draw their focus ring while this is true. A widget that draws its own
+/// focus ring should check this function.
+///
+/// Text entry widgets are the exception and draw their focus ring no matter
+/// how they were focused.
+///
+/// Only valid between `Window.begin`and `Window.end`.
+pub fn focusVisible() bool {
+    return currentWindow().focus_by_keyboard;
+}
+
+/// Shows or hides the focus ring of the focused widget.
+/// It stays that way until the focus moves again or a pointer is pressed.
+/// Does not move the focus.
+///
+/// Use it when your program moves the focus in response to a key, but in a
+/// later frame than the key's, where `focusWidget` is given no event.
+///
+/// Only valid between `Window.begin`and `Window.end`.
+pub fn focusVisibleSet(visible: bool) void {
+    currentWindow().focus_by_keyboard = visible;
+}
+
+test "the ring of the focus is drawn after a key, not after a click" {
+    var t = try dvui.testing.init(.{});
+    defer t.deinit();
+
+    const Temp = struct {
+        fn frame() !dvui.App.Result {
+            _ = dvui.button(@src(), "first", .{}, .{ .tag = "first" });
+            _ = dvui.button(@src(), "second", .{}, .{ .tag = "second" });
+            var te = dvui.textEntry(@src(), .{}, .{ .tag = "field" });
+            te.deinit();
+            return .ok;
+        }
+        /// The triangles of the last frame, with the mouse away from every widget.
+        fn triangles() !u32 {
+            const r = windowRectPixels();
+            _ = try currentWindow().addEventMouseMotion(.{ .pt = .{ .x = r.w - 10, .y = r.h - 10 } });
+            try dvui.testing.settle(frame);
+            return currentWindow().renderStats().triangles;
+        }
+        fn clickOn(tag_name: []const u8) !void {
+            try dvui.testing.moveTo(tag_name);
+            try dvui.testing.click(.left);
+            try dvui.testing.settle(frame);
+        }
+    };
+
+    try dvui.testing.settle(Temp.frame);
+    const none = try Temp.triangles();
+
+    // a click gives the focus and no ring
+    try Temp.clickOn("first");
+    try dvui.testing.expectFocused("first");
+    try std.testing.expect(!focusVisible());
+    try std.testing.expectEqual(none, try Temp.triangles());
+
+    // Tab moves it and shows the ring
+    try dvui.testing.pressKey(.tab, .none);
+    try dvui.testing.settle(Temp.frame);
+    try dvui.testing.expectFocused("second");
+    try std.testing.expect(focusVisible());
+    const ring = try Temp.triangles();
+    try std.testing.expect(ring > none);
+
+    // a modifier alone is no key that moves the focus
+    try Temp.clickOn("first");
+    _ = try currentWindow().addEventKey(.{ .code = .left_shift, .mod = .lshift, .action = .down });
+    focusWidget((try dvui.testing.tagGet("second")).id, null, null);
+    try dvui.testing.settle(Temp.frame);
+    try std.testing.expect(!focusVisible());
+
+    // a move by the program after a key shows it, and the program can hide and show it
+    try dvui.testing.pressKey(.a, .none);
+    focusWidget((try dvui.testing.tagGet("first")).id, null, null);
+    try std.testing.expect(focusVisible());
+    focusVisibleSet(false);
+    try std.testing.expectEqual(none, try Temp.triangles());
+    focusVisibleSet(true);
+    try std.testing.expectEqual(ring, try Temp.triangles());
+
+    // a press of the pointer hides it
+    try dvui.testing.click(.left);
+    try std.testing.expect(!focusVisible());
+    try dvui.testing.settle(Temp.frame);
+
+    // a text entry shows its ring however it got the focus
+    try Temp.clickOn("field");
+    try dvui.testing.expectFocused("field");
+    try std.testing.expect(!focusVisible());
+    const field_clicked = try Temp.triangles();
+    focusVisibleSet(true);
+    try std.testing.expectEqual(field_clicked, try Temp.triangles());
+
+    // and it is a ring: the field without the focus draws less
+    try Temp.clickOn("first");
+    try std.testing.expect(field_clicked > try Temp.triangles());
+}
+
 /// Id of the focused widget (if any) in the focused subwindow.
 ///
 /// Only valid between `Window.begin`and `Window.end`.
