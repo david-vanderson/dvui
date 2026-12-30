@@ -621,55 +621,39 @@ pub fn pixelFormats() void {
     var vbox = dvui.box(@src(), .{}, .{ .gravity_x = 0.5 });
     defer vbox.deinit();
 
-    // TODO: all 32-bit RGBA formats below use a `const pixels: [16]u8 align(4)` in a labeled block.
-    // This is a workaround for UB in SDL: https://github.com/libsdl-org/SDL/issues/17039
-    // The UB doesn't miscompile in practice, but it triggers UBSan if SDL is built in debug mode.
-
     {
         const hbox = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 0.5 });
         defer hbox.deinit();
         drawOnePixelFormat("RGBA32", .rgba_32, 2, 2, &.{
-            .{ .stride = 8, .pixels = pixels: {
-                const pixels: [16]u8 align(4) = .{
+            .{ .stride = 8, .pixels = &.{
                     255, 0,   0,   255,
                     0,   255, 0,   255,
                     0,   0,   255, 255,
                     255, 255, 255, 255,
-                };
-                break :pixels &pixels;
             } },
         });
         drawOnePixelFormat("ARGB32", .argb_32, 2, 2, &.{
-            .{ .stride = 8, .pixels = pixels: {
-                const pixels: [16]u8 align(4) = .{
+            .{ .stride = 8, .pixels = &.{
                     255, 255, 0,   0,
                     255, 0,   255, 0,
                     255, 0,   0,   255,
                     255, 255, 255, 255,
-                };
-                break :pixels &pixels;
             } },
         });
         drawOnePixelFormat("BGRA32", .bgra_32, 2, 2, &.{
-            .{ .stride = 8, .pixels = pixels: {
-                const pixels: [16]u8 align(4) = .{
+            .{ .stride = 8, .pixels = &.{
                     0,   0,   255, 255,
                     0,   255, 0,   255,
                     255, 0,   0,   255,
                     255, 255, 255, 255,
-                };
-                break :pixels &pixels;
             } },
         });
         drawOnePixelFormat("ABGR32", .abgr_32, 2, 2, &.{
-            .{ .stride = 8, .pixels = pixels: {
-                const pixels: [16]u8 align(4) = .{
+            .{ .stride = 8, .pixels = &.{
                     255, 0,   0,   255,
                     255, 0,   255, 0,
                     255, 255, 0,   0,
                     255, 255, 255, 255,
-                };
-                break :pixels &pixels;
             } },
         });
     }
@@ -678,47 +662,35 @@ pub fn pixelFormats() void {
         const hbox = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 0.5 });
         defer hbox.deinit();
         drawOnePixelFormat("RGBX32", .rgbx_32, 2, 2, &.{
-            .{ .stride = 8, .pixels = pixels: {
-                const pixels: [16]u8 align(4) = .{
+            .{ .stride = 8, .pixels = &.{
                     255, 0,   0,   0,
                     0,   255, 0,   0,
                     0,   0,   255, 0,
                     255, 255, 255, 0,
-                };
-                break :pixels &pixels;
             } },
         });
         drawOnePixelFormat("XRGB32", .xrgb_32, 2, 2, &.{
-            .{ .stride = 8, .pixels = pixels: {
-                const pixels: [16]u8 align(4) = .{
+            .{ .stride = 8, .pixels = &.{
                     0, 255, 0,   0,
                     0, 0,   255, 0,
                     0, 0,   0,   255,
                     0, 255, 255, 255,
-                };
-                break :pixels &pixels;
             } },
         });
         drawOnePixelFormat("BGRX32", .bgrx_32, 2, 2, &.{
-            .{ .stride = 8, .pixels = pixels: {
-                const pixels: [16]u8 align(4) = .{
+            .{ .stride = 8, .pixels = &.{
                     0,   0,   255, 0,
                     0,   255, 0,   0,
                     255, 0,   0,   0,
                     255, 255, 255, 0,
-                };
-                break :pixels &pixels;
             } },
         });
         drawOnePixelFormat("XBGR32", .xbgr_32, 2, 2, &.{
-            .{ .stride = 8, .pixels = pixels: {
-                const pixels: [16]u8 align(4) = .{
+            .{ .stride = 8, .pixels = &.{
                     0, 0,   0,   255,
                     0, 0,   255, 0,
                     0, 255, 0,   0,
                     0, 255, 255, 255,
-                };
-                break :pixels &pixels;
             } },
         });
     }

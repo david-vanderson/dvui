@@ -1435,16 +1435,16 @@ fn colorSpaceToSdl(color_space: dvui.enums.TextureColorSpace) ?u32 {
 pub fn textureCreate(self: *SDLBackend, maybe_pixels: ?[*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
     const texture: dvui.Texture = try self.createTexture(options, c.SDL_TEXTUREACCESS_STATIC);
     errdefer self.textureDestroy(texture);
-    if (maybe_pixels) |pixels| try updateTexturePacked(texture, null, pixels);
+    if (maybe_pixels) |pixels| try self.updateTexturePacked(texture, null, pixels);
     return texture;
 }
 
-pub fn textureUpdate(_: *SDLBackend, texture: dvui.Texture, pixels: [*]const u8) !void {
-    try updateTexturePacked(texture, null, pixels);
+pub fn textureUpdate(self: *SDLBackend, texture: dvui.Texture, pixels: [*]const u8) !void {
+    try self.updateTexturePacked(texture, null, pixels);
 }
 
-pub fn textureUpdateSubRect(_: *SDLBackend, texture: dvui.Texture, pixels: [*]const u8, x: u32, y: u32, w: u32, h: u32) !void {
-    try updateTexturePacked(texture, &.{
+pub fn textureUpdateSubRect(self: *SDLBackend, texture: dvui.Texture, pixels: [*]const u8, x: u32, y: u32, w: u32, h: u32) !void {
+    try self.updateTexturePacked(texture, &.{
         .x = @intCast(x),
         .y = @intCast(y),
         .w = @intCast(w),
@@ -1452,7 +1452,7 @@ pub fn textureUpdateSubRect(_: *SDLBackend, texture: dvui.Texture, pixels: [*]co
     }, pixels);
 }
 
-pub fn textureUpdatePlanar(_: *SDLBackend, texture: dvui.Texture, planes: []const dvui.Texture.PlaneUpdate) !void {
+pub fn textureUpdatePlanar(self: *SDLBackend, texture: dvui.Texture, planes: []const dvui.Texture.PlaneUpdate) !void {
     switch (texture.format) {
         .rgba_32,
         .argb_32,
@@ -1462,8 +1462,6 @@ pub fn textureUpdatePlanar(_: *SDLBackend, texture: dvui.Texture, planes: []cons
         .xrgb_32,
         .bgrx_32,
         .xbgr_32,
-        .rgb_24,
-        .bgr_24,
         .rgba_8_8_8_8,
         .argb_8_8_8_8,
         .bgra_8_8_8_8,
@@ -1474,7 +1472,17 @@ pub fn textureUpdatePlanar(_: *SDLBackend, texture: dvui.Texture, planes: []cons
         .xbgr_8_8_8_8,
         => {
             assert(planes.len == 1);
-            try updateSinglePlaneTexture(texture, null, .{
+            try self.updateSinglePlaneTexture(texture, .@"4", null, .{
+                .data = planes[0].pixels,
+                .pitch = planes[0].stride,
+            });
+        },
+
+        .rgb_24,
+        .bgr_24,
+        => {
+            assert(planes.len == 1);
+            try self.updateSinglePlaneTexture(texture, .@"1", null, .{
                 .data = planes[0].pixels,
                 .pitch = planes[0].stride,
             });
@@ -1501,7 +1509,7 @@ pub fn textureUpdatePlanar(_: *SDLBackend, texture: dvui.Texture, planes: []cons
         .vyuy422,
         => {
             assert(planes.len == 1);
-            try updateSinglePlaneTexture(texture, null, .{
+            try self.updateSinglePlaneTexture(texture, .@"2", null, .{
                 .data = planes[0].pixels,
                 .pitch = planes[0].stride,
             });
@@ -1521,7 +1529,7 @@ pub fn textureUpdatePlanar(_: *SDLBackend, texture: dvui.Texture, planes: []cons
     }
 }
 
-fn updateTexturePacked(texture: dvui.Texture, rect: ?*const c.SDL_Rect, pixels: [*]const u8) !void {
+fn updateTexturePacked(self: *SDLBackend, texture: dvui.Texture, rect: ?*const c.SDL_Rect, pixels: [*]const u8,) !void {
     const off_x: u32 = if (rect) |r| @intCast(r.x) else 0;
     const off_y: u32 = if (rect) |r| @intCast(r.y) else 0;
     switch (texture.format) {
@@ -1541,14 +1549,14 @@ fn updateTexturePacked(texture: dvui.Texture, rect: ?*const c.SDL_Rect, pixels: 
         .xrgb_8_8_8_8,
         .bgrx_8_8_8_8,
         .xbgr_8_8_8_8,
-        => return updateSinglePlaneTexture(texture, rect, .{
+        => return self.updateSinglePlaneTexture(texture, .@"4", rect, .{
             .data = pixels + (off_y * texture.width + off_x) * 4,
             .pitch = texture.width * 4,
         }),
 
         .rgb_24,
         .bgr_24,
-        => return updateSinglePlaneTexture(texture, rect, .{
+        => return self.updateSinglePlaneTexture(texture, .@"1", rect, .{
             .data = pixels + (off_y * texture.width + off_x) * 3,
             .pitch = texture.width * 3,
         }),
@@ -1608,7 +1616,7 @@ fn updateTexturePacked(texture: dvui.Texture, rect: ?*const c.SDL_Rect, pixels: 
         => {
             // TODO: handle rects. Because of chroma subsampling we can probably only update at even
             // coordinates, so we may need to expand the rect by up to 1 pixel in each direction.
-            return updateSinglePlaneTexture(texture, null, .{
+            return self.updateSinglePlaneTexture(texture, .@"2", null, .{
                 .data = pixels,
                 .pitch = @as(usize, texture.width) * 2,
             });
@@ -1628,12 +1636,41 @@ fn updateTexturePacked(texture: dvui.Texture, rect: ?*const c.SDL_Rect, pixels: 
         },
     }
 }
-fn updateSinglePlaneTexture(texture: dvui.Texture, rect: ?*const c.SDL_Rect, plane: struct {
-    data: [*]const u8,
-    pitch: usize,
-}) !void {
+fn updateSinglePlaneTexture(
+    self: *SDLBackend,
+    texture: dvui.Texture,
+    need_alignment: std.mem.Alignment,
+    rect: ?*const c.SDL_Rect,
+    plane: struct { data: [*]const u8, pitch: usize },
+) !void {
+    // Unfortunately SDL has alignment requirements on single-plane texture data which DVUI's API
+    // does not have, so the given pixel data may be unaligned, in which case we need to copy it
+    // into an aligned buffer.
+    const data: [*]const u8, const pitch: usize = aligned_plane: {
+        if (need_alignment.check(@intFromPtr(plane.data)) and need_alignment.check(plane.pitch)) {
+            break :aligned_plane .{ plane.data, plane.pitch };
+        }
+
+        const height: u32 = if (rect) |r| @intCast(r.h) else texture.height;
+        const aligned_pitch = need_alignment.forward(plane.pitch);
+        const aligned_len = aligned_pitch * height;
+
+        assert(need_alignment.compare(.lte, .@"4"));
+        const aligned_buf = try self.arena.alignedAlloc(u8, .@"4", aligned_len);
+
+        for (0..height) |y| {
+            @memcpy(
+                aligned_buf[y * aligned_pitch ..][0..plane.pitch],
+                plane.data[y * plane.pitch ..][0..plane.pitch],
+            );
+            // We can just leave the padding bytes at `[plane.pitch..aligned_pitch]` undefined; SDL
+            // isn't going to read them.
+        }
+
+        break :aligned_plane .{ aligned_buf.ptr, aligned_pitch };
+    };
     const tx: *c.SDL_Texture = @ptrCast(@alignCast(texture.ptr));
-    if (c.SDL_UpdateTexture(tx, rect, plane.data, @intCast(plane.pitch)) != SDL_SUCCESS) {
+    if (c.SDL_UpdateTexture(tx, rect, data, @intCast(pitch)) != SDL_SUCCESS) {
         return error.TextureUpdate;
     }
 }
