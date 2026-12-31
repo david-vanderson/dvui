@@ -484,8 +484,13 @@ pub const FormatErrorTrace = struct {
 
     pub fn format(fet: FormatErrorTrace, writer: *std.Io.Writer) std.Io.Writer.Error!void {
         if (fet.error_trace) |ert| {
+            var terminal: std.Io.Terminal = .{
+                .writer = writer,
+                .mode = fet.terminal_mode,
+                .style = .reset,
+            };
             try writer.writeByte('\n');
-            try std.debug.writeErrorReturnTrace(ert, .{ .writer = writer, .mode = fet.terminal_mode });
+            try std.debug.writeErrorReturnTrace(ert, &terminal);
         } else {
             try writer.writeAll("null");
         }
@@ -5190,7 +5195,7 @@ pub fn sliderEntry(src: std.builtin.SourceLocation, comptime label_fmt: ?[]const
                     switch (te.action) {
                         .value => |set| {
                             e.handle(@src(), b.data());
-                            var value = std.fmt.parseFloat(f32, set.txt) catch init_opts.min orelse 0;
+                            var value = (std.fmt.parseFloat(f32, set.txt) catch init_opts.min) orelse 0;
                             if (init_opts.min) |min| value = @max(min, value);
                             if (init_opts.max) |max| value = @min(max, value);
                             init_opts.value.* = value;

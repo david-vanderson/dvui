@@ -108,7 +108,7 @@ pub fn linkSdl3(
                 // NOTE: published for installAndroidSdl3() below. The NDK links libSDL3.a into
                 // the app's JNI .so, and Gradle compiles SDL's Java side from the same source.
                 opts.b.installArtifact(sdl3.artifact("SDL3"));
-                opts.b.addNamedLazyPath("sdl3_android_java", sdl3.builder.dependency("sdl", .{}).path("android-project/app/src/main/java"));
+                opts.b.addNamedLazyPath("sdl3_android_java", sdl3.path("android-project/app/src/main/java"));
             } else {
                 sdl_translate_c.addIncludePath(sdl3.artifact("SDL3").getEmittedIncludeTree());
                 sdl_mod.linkLibrary(sdl3.artifact("SDL3"));
@@ -285,9 +285,24 @@ pub fn build(b: *std.Build) !void {
         b.option(bool, "log-error-trace", "If error logs should include the error return trace (automatically enabled with log stack traces)"),
     );
 
-    const system_include_path = b.option(std.Build.LazyPath, "system_include_path", "system include path");
-    const system_framework_path = b.option(std.Build.LazyPath, "system_framework_path", "system framework path");
+    var system_include_path = b.option(std.Build.LazyPath, "system_include_path", "system include path");
+    var system_framework_path = b.option(std.Build.LazyPath, "system_framework_path", "system framework path");
     const library_path = b.option(std.Build.LazyPath, "library_path", "system library path");
+
+    // Resolve the Apple SDK once, here, so every backend requests the sdl3 package
+    // with identical options (the build system rejects a package instantiated twice
+    // with different options).
+    const is_apple_target = target.result.os.tag == .macos or target.result.os.tag == .ios;
+    if (is_apple_target and b.graph.host.result.os.tag.isDarwin() and
+        (system_include_path == null or system_framework_path == null))
+    {
+        if (resolveMacosSdkPath(b)) |sdk| {
+            if (system_include_path == null)
+                system_include_path = .{ .cwd_relative = b.pathJoin(&.{ sdk, "usr/include" }) };
+            if (system_framework_path == null)
+                system_framework_path = .{ .cwd_relative = b.pathJoin(&.{ sdk, "System/Library/Frameworks" }) };
+        } else |_| {}
+    }
 
     const vertex_index = b.option(VertexIndex, "vertex-index", "Vertex index type (default u16)") orelse .u16;
     build_options.addOption(
@@ -355,7 +370,9 @@ pub fn build(b: *std.Build) !void {
             }
             // if we are building all the backends, here's where we do dvui tests
             const test_dvui_and_app = backend == .sdl3;
-            try buildBackend(backend, test_dvui_and_app, dvui_opts, web_serve_exe);
+            var backend_opts = dvui_opts;
+            backend_opts.b = b.createNamespace();
+            try buildBackend(backend, test_dvui_and_app, backend_opts, web_serve_exe);
         }
     }
 
@@ -380,7 +397,7 @@ pub fn build(b: *std.Build) !void {
         docs_step.dependOn(&install_docs.step);
 
         if (generate_doc_images) {
-            if (b.modules.get("dvui_sdl3")) |dvui| {
+            if (b.package.modules.get("dvui_sdl3")) |dvui| {
                 const image_tests = b.addTest(.{
                     .name = "generate-images",
                     .root_module = dvui,
@@ -492,8 +509,8 @@ pub fn buildBackend(
                 .backend_name = "testing-backend",
                 .backend_mod = testing_mod,
             };
-            _ = addExample("testing-app", b.path("examples/app.zig"), test_dvui_and_app, example_opts, dvui_opts);
-            _ = addExample("frame-dump", b.path("examples/frame-dump.zig"), false, example_opts, dvui_opts);
+            _ = try addExample("testing-app", b.path("examples/app.zig"), test_dvui_and_app, example_opts, dvui_opts);
+            _ = try addExample("frame-dump", b.path("examples/frame-dump.zig"), false, example_opts, dvui_opts);
         },
         .proxy => {
             dvui_opts.setDefaults(.{ .libc = true, .freetype = true, .tiny_file_dialogs = false, .stb_image = true, .tree_sitter = true });
@@ -521,7 +538,7 @@ pub fn buildBackend(
         .sdl2 => {
             dvui_opts.setDefaults(.{ .libc = true, .freetype = true, .tiny_file_dialogs = true, .stb_image = true, .tree_sitter = true });
 
-            const sdl_translate_c: Translator = .init(translate_c, .{
+            const sdl_translate_c: Translator = .init(b, translate_c, .{
                 .c_source_file = b.path("src/backends/sdl2-c.h"),
                 .target = target,
                 .optimize = optimize,
@@ -614,14 +631,14 @@ pub fn buildBackend(
                 .backend_name = "sdl-backend",
                 .backend_mod = sdl_mod,
             };
-            _ = addExample("sdl2-standalone", b.path("examples/sdl-standalone.zig"), true, example_opts, dvui_opts);
-            _ = addExample("sdl2-ontop", b.path("examples/sdl-ontop.zig"), true, example_opts, dvui_opts);
-            _ = addExample("sdl2-app", b.path("examples/app.zig"), test_dvui_and_app, example_opts, dvui_opts);
+            _ = try addExample("sdl2-standalone", b.path("examples/sdl-standalone.zig"), true, example_opts, dvui_opts);
+            _ = try addExample("sdl2-ontop", b.path("examples/sdl-ontop.zig"), true, example_opts, dvui_opts);
+            _ = try addExample("sdl2-app", b.path("examples/app.zig"), test_dvui_and_app, example_opts, dvui_opts);
         },
         .sdl3gpu => {
             dvui_opts.setDefaults(.{ .libc = true, .freetype = true, .tiny_file_dialogs = true, .stb_image = true, .tree_sitter = true });
 
-            const sdl_translate_c: Translator = .init(translate_c, .{
+            const sdl_translate_c: Translator = .init(b, translate_c, .{
                 .c_source_file = b.path("src/backends/sdl3-c.h"),
                 .target = target,
                 .optimize = optimize,
@@ -648,7 +665,7 @@ pub fn buildBackend(
             //     "callbacks",
             //     b.option(bool, "sdl3gpu-callbacks", "Use callbacks for live resizing on windows/mac"),
             // );
-            linkSdl3(sdl_mod, &sdl_translate_c, sdl3_options, dvui_opts_in);
+            linkSdl3(sdl_mod, &sdl_translate_c, sdl3_options, dvui_opts);
 
             const dvui_sdl = addDvuiModule("dvui_sdl3gpu", dvui_opts);
             // dvui_opts.addChecks(dvui_sdl, "dvui_sdl3gpu");
@@ -662,9 +679,9 @@ pub fn buildBackend(
                 .backend_name = "sdl3gpu-backend",
                 .backend_mod = sdl_mod,
             };
-            _ = addExample("sdl3gpu-standalone", b.path("examples/sdl3gpu-standalone.zig"), true, example_opts, dvui_opts);
-            _ = addExample("sdl3gpu-ontop", b.path("examples/sdl3gpu-ontop.zig"), true, example_opts, dvui_opts);
-            _ = addExample("devtools", b.path("examples/devtools.zig"), false, example_opts, dvui_opts);
+            _ = try addExample("sdl3gpu-standalone", b.path("examples/sdl3gpu-standalone.zig"), true, example_opts, dvui_opts);
+            _ = try addExample("sdl3gpu-ontop", b.path("examples/sdl3gpu-ontop.zig"), true, example_opts, dvui_opts);
+            _ = try addExample("devtools", b.path("examples/devtools.zig"), false, example_opts, dvui_opts);
         },
         .sdl3 => {
             if (target.result.abi.isAndroid()) {
@@ -676,7 +693,7 @@ pub fn buildBackend(
                 dvui_opts.setDefaults(.{ .libc = true, .freetype = true, .tiny_file_dialogs = true, .stb_image = true, .tree_sitter = true });
             }
 
-            const sdl_translate_c: Translator = .init(translate_c, .{
+            const sdl_translate_c: Translator = .init(b, translate_c, .{
                 .c_source_file = b.path("src/backends/sdl3-c.h"),
                 .target = target,
                 .optimize = optimize,
@@ -726,18 +743,14 @@ pub fn buildBackend(
                     sdk = resolveMacosSdkPath(b) catch null;
                 }
 
-                if (dvui_opts_in.sdl3_system_include_path) |include_path| {
+                if (dvui_opts.sdl3_system_include_path) |include_path| {
                     sdl_mod.addSystemIncludePath(include_path);
-                } else if (sdk) |path| {
-                    dvui_opts.sdl3_system_include_path = .{ .cwd_relative = b.pathJoin(&.{ path, "usr/include" }) };
-                    sdl_mod.addSystemIncludePath(.{ .cwd_relative = b.pathJoin(&.{ path, "usr/include" }) });
                 }
-
-                if (dvui_opts_in.sdl3_system_framework_path) |framework_path| {
+                if (dvui_opts.sdl3_system_framework_path) |framework_path| {
                     sdl_mod.addSystemFrameworkPath(framework_path);
-                } else if (sdk) |path| {
-                    dvui_opts.sdl3_system_framework_path = .{ .cwd_relative = b.pathJoin(&.{ path, "System/Library/Frameworks" }) };
-                    sdl_mod.addSystemFrameworkPath(.{ .cwd_relative = b.pathJoin(&.{ path, "System/Library/Frameworks" }) });
+                }
+                if (dvui_opts.sdl3_library_path) |path| {
+                    sdl_mod.addLibraryPath(path);
                 }
 
                 if (dvui_opts_in.sdl3_library_path) |library_path| {
@@ -775,10 +788,10 @@ pub fn buildBackend(
                     .backend_name = "sdl-backend",
                     .backend_mod = sdl_mod,
                 };
-                _ = addExample("sdl3-standalone", b.path("examples/sdl-standalone.zig"), true, example_opts, dvui_opts);
-                _ = addExample("sdl3-ontop", b.path("examples/sdl-ontop.zig"), true, example_opts, dvui_opts);
-                _ = addExample("sdl3-app", b.path("examples/app.zig"), test_dvui_and_app, example_opts, dvui_opts);
-                _ = addExample("sdl3-docking", b.path("examples/docking-standalone.zig"), true, example_opts, dvui_opts);
+                _ = try addExample("sdl3-standalone", b.path("examples/sdl-standalone.zig"), true, example_opts, dvui_opts);
+                _ = try addExample("sdl3-ontop", b.path("examples/sdl-ontop.zig"), true, example_opts, dvui_opts);
+                _ = try addExample("sdl3-app", b.path("examples/app.zig"), test_dvui_and_app, example_opts, dvui_opts);
+                _ = try addExample("sdl3-docking", b.path("examples/docking-standalone.zig"), true, example_opts, dvui_opts);
             }
         },
         .raylib => {
@@ -789,7 +802,7 @@ pub fn buildBackend(
 
             dvui_opts.setDefaults(.{ .libc = true, .freetype = true, .tiny_file_dialogs = true, .stb_image = false, .tree_sitter = true });
 
-            const raylib_translate_c: Translator = .init(translate_c, .{
+            const raylib_translate_c: Translator = .init(b, translate_c, .{
                 .c_source_file = b.path("src/backends/raylib-c.h"),
                 .target = target,
                 .optimize = optimize,
@@ -844,9 +857,9 @@ pub fn buildBackend(
                 .backend_mod = raylib_backend_mod,
             };
 
-            _ = addExample("raylib-standalone", b.path("examples/raylib-standalone.zig"), true, example_opts, dvui_opts);
-            _ = addExample("raylib-ontop", b.path("examples/raylib-ontop.zig"), true, example_opts, dvui_opts);
-            _ = addExample("raylib-app", b.path("examples/app.zig"), test_dvui_and_app, example_opts, dvui_opts);
+            _ = try addExample("raylib-standalone", b.path("examples/raylib-standalone.zig"), true, example_opts, dvui_opts);
+            _ = try addExample("raylib-ontop", b.path("examples/raylib-ontop.zig"), true, example_opts, dvui_opts);
+            _ = try addExample("raylib-app", b.path("examples/app.zig"), test_dvui_and_app, example_opts, dvui_opts);
         },
         .raylib_zig => {
             if (dvui_opts.vertex_index != .u16) {
@@ -903,9 +916,9 @@ pub fn buildBackend(
                 .backend_mod = raylib_backend_mod,
             };
 
-            _ = addExample("raylib-zig-standalone", b.path("examples/raylib-zig-standalone.zig"), true, example_opts, dvui_opts);
-            _ = addExample("raylib-zig-ontop", b.path("examples/raylib-zig-ontop.zig"), true, example_opts, dvui_opts);
-            _ = addExample("raylib-zig-app", b.path("examples/app.zig"), test_dvui_and_app, example_opts, dvui_opts);
+            _ = try addExample("raylib-zig-standalone", b.path("examples/raylib-zig-standalone.zig"), true, example_opts, dvui_opts);
+            _ = try addExample("raylib-zig-ontop", b.path("examples/raylib-zig-ontop.zig"), true, example_opts, dvui_opts);
+            _ = try addExample("raylib-zig-app", b.path("examples/app.zig"), test_dvui_and_app, example_opts, dvui_opts);
         },
         .dx11 => {
             if (dvui_opts.vertex_index != .u16) {
@@ -940,9 +953,9 @@ pub fn buildBackend(
                     .backend_name = "dx11-backend",
                     .backend_mod = dx11_mod,
                 };
-                _ = addExample("dx11-standalone", b.path("examples/dx11-standalone.zig"), true, example_opts, dvui_opts);
-                _ = addExample("dx11-ontop", b.path("examples/dx11-ontop.zig"), true, example_opts, dvui_opts);
-                _ = addExample("dx11-app", b.path("examples/app.zig"), test_dvui_and_app, example_opts, dvui_opts);
+                _ = try addExample("dx11-standalone", b.path("examples/dx11-standalone.zig"), true, example_opts, dvui_opts);
+                _ = try addExample("dx11-ontop", b.path("examples/dx11-ontop.zig"), true, example_opts, dvui_opts);
+                _ = try addExample("dx11-app", b.path("examples/app.zig"), test_dvui_and_app, example_opts, dvui_opts);
             }
         },
         .glfw => {
@@ -982,8 +995,8 @@ pub fn buildBackend(
                 .backend_name = "glfw-backend",
                 .backend_mod = glfw_mod,
             };
-            _ = addExample("glfw-app", b.path("examples/app.zig"), test_dvui_and_app, example_opts, dvui_opts);
-            const glfw_opengl_ontop = addExample("glfw-opengl-ontop", b.path("examples/glfw-opengl-ontop.zig"), test_dvui_and_app, example_opts, dvui_opts);
+            _ = try addExample("glfw-app", b.path("examples/app.zig"), test_dvui_and_app, example_opts, dvui_opts);
+            const glfw_opengl_ontop = try addExample("glfw-opengl-ontop", b.path("examples/glfw-opengl-ontop.zig"), test_dvui_and_app, example_opts, dvui_opts);
 
             const maybe_zgl = b.lazyDependency("zgl", .{
                 .target = target,
@@ -1127,13 +1140,13 @@ pub fn buildBackend(
                 .backend_name = "wio-backend",
                 .backend_mod = wio_backend_mod,
             };
-            _ = addExample("wio-app", b.path("examples/app.zig"), test_dvui_and_app, example_opts, dvui_opts);
+            _ = try addExample("wio-app", b.path("examples/app.zig"), test_dvui_and_app, example_opts, dvui_opts);
             if (dvui_opts.render_backend == .vulkan) {
-                _ = addExample("wio-standalone", b.path("examples/wio-vulkan-standalone.zig"), true, example_opts, dvui_opts);
-                _ = addExample("wio-ontop", b.path("examples/wio-vulkan-ontop.zig"), true, example_opts, dvui_opts);
+                _ = try addExample("wio-standalone", b.path("examples/wio-vulkan-standalone.zig"), true, example_opts, dvui_opts);
+                _ = try addExample("wio-ontop", b.path("examples/wio-vulkan-ontop.zig"), true, example_opts, dvui_opts);
             } else {
-                _ = addExample("wio-standalone", b.path("examples/wio-standalone.zig"), true, example_opts, dvui_opts);
-                _ = addExample("wio-ontop", b.path("examples/wio-ontop.zig"), true, example_opts, dvui_opts);
+                _ = try addExample("wio-standalone", b.path("examples/wio-standalone.zig"), true, example_opts, dvui_opts);
+                _ = try addExample("wio-ontop", b.path("examples/wio-ontop.zig"), true, example_opts, dvui_opts);
             }
         },
         .pugl => {
@@ -1173,8 +1186,8 @@ pub fn buildBackend(
                 .backend_mod = pugl_backend_mod,
             };
 
-            _ = addExample("pugl-standalone", b.path("examples/pugl-standalone.zig"), true, example_opts, dvui_opts);
-            _ = addExample("pugl-app", b.path("examples/app.zig"), test_dvui_and_app, example_opts, dvui_opts);
+            _ = try addExample("pugl-standalone", b.path("examples/pugl-standalone.zig"), true, example_opts, dvui_opts);
+            _ = try addExample("pugl-app", b.path("examples/app.zig"), test_dvui_and_app, example_opts, dvui_opts);
         },
     }
 }
@@ -1282,9 +1295,9 @@ const DvuiModuleOptions = struct {
 
 fn accessKitSupported(target: std.Build.ResolvedTarget) bool {
     if (target.result.os.tag == .windows) {
-        return target.result.cpu.arch.isAARCH64() or target.result.cpu.arch.isX86();
+        return target.result.cpu.arch.isAarch64() or target.result.cpu.arch.isX86();
     } else if (target.result.os.tag.isDarwin()) {
-        return target.result.cpu.arch.isAARCH64() or target.result.cpu.arch == .x86_64;
+        return target.result.cpu.arch.isAarch64() or target.result.cpu.arch == .x86_64;
     } else if (target.result.os.tag == .linux) {
         return target.result.cpu.arch.isX86();
     } else {
@@ -1297,7 +1310,7 @@ fn accessKitPath(b: *std.Build, target: std.Build.ResolvedTarget, ak_dep: *std.B
         else if (target.result.os.tag.isDarwin()) "macos" //
         else if (target.result.os.tag == .linux) "linux" //
         else "unsupported";
-    const arch_path = if (target.result.cpu.arch.isAARCH64()) "arm64" //
+    const arch_path = if (target.result.cpu.arch.isAarch64()) "arm64" //
         else if (target.result.cpu.arch == .x86) "x86" //
         else if (target.result.cpu.arch == .x86_64) "x86_64" //
         else "unsupported";
@@ -1334,7 +1347,7 @@ pub fn addDvuiModule(
 
     const translate_c = b.dependency("translate_c", .{});
 
-    const dvui_translate_c: Translator = .init(translate_c, .{
+    const dvui_translate_c: Translator = .init(b, translate_c, .{
         .c_source_file = b.path("src/dvui-c.h"),
         .target = target,
         .optimize = optimize,
@@ -1431,13 +1444,13 @@ pub fn addDvuiModule(
     const accesskit_from_system = b.systemIntegrationOption("accesskit", .{});
     if (opts.accesskit.enabled()) {
         if (b.lazyDependency("accesskit", .{})) |ak_dep| {
-            const ak_translate_c = b.addTranslateC(.{
-                .root_source_file = b.path("src/accesskit-c.h"),
+            const ak_translate_c: Translator = .init(b, translate_c, .{
+                .c_source_file = b.path("src/accesskit-c.h"),
                 .target = target,
                 .optimize = optimize,
             });
             ak_translate_c.addIncludePath(ak_dep.path("include"));
-            dvui_mod.addImport("accesskit-c", ak_translate_c.createModule());
+            dvui_mod.addImport("accesskit-c", ak_translate_c.mod);
 
             if (!accesskit_from_system) {
                 dvui_mod.addLibraryPath(accessKitPath(b, target, ak_dep, opts.accesskit, false));
@@ -1575,14 +1588,14 @@ fn addVulkanRendererModule(
 /// available to `@embedFile("dvui.vert.spv")` / `@embedFile("dvui.frag.spv")`.
 fn addVulkanShaders(b: *std.Build, renderer_mod: *std.Build.Module) void {
     // spirv32: spirv64 would require PhysicalStorageBufferAddresses and Int64
-    const shader_target = b.resolveTargetQuery(.{ .cpu_arch = .spirv32, .os_tag = .vulkan, .cpu_model = .{ .explicit = &std.Target.spirv.cpu.generic }, .ofmt = .spirv });
+    const shader_target = b.resolveTargetQuery(.{ .cpu_arch = .spirv32, .os_tag = .vulkan, .cpu_model = .{ .explicit = &std.Target.spirv.cpu.vulkan_v1_2 }, .ofmt = .spirv });
     for ([_][]const u8{ "vert", "frag" }) |stage| {
         const obj = b.addObject(.{
             .name = b.fmt("dvui.{s}", .{stage}),
             .root_module = b.createModule(.{
                 .root_source_file = b.path(b.fmt("src/backends/render/vulkan/dvui.{s}.zig", .{stage})),
                 .target = shader_target,
-                .optimize = .ReleaseSmall,
+                .optimize = .small,
             }),
             .use_llvm = false,
         });
@@ -1602,7 +1615,7 @@ fn addExample(
     add_tests: bool,
     example_opts: ExampleOptions,
     opts: DvuiModuleOptions,
-) *std.Build.Module {
+) !*std.Build.Module {
     const b = opts.b;
 
     const mod = b.createModule(.{
@@ -1621,7 +1634,20 @@ fn addExample(
     if (opts.target.result.os.tag == .windows) {
         // wio embeds its own application manifest in win32.rc.
         if (!std.mem.eql(u8, example_opts.backend_name, "wio-backend")) {
-            exe.win32_manifest = b.path("./src/main.manifest");
+            if (b.lazyImport(@This(), "rc")) |rc| {
+                const rc_dep = try b.dependencyLazy("rc", .{});
+                const rc_compiler: rc.Compiler = .init(b, rc_dep, .{
+                    .rc_files = &.{},
+                    .manifest = .{
+                        .file = b.path("src/main_manifest"),
+                        .for_dll = false,
+                    },
+                    .target = opts.target,
+                    .optimize = opts.optimize,
+                });
+                const path = rc_compiler.getObjectFile();
+                exe.root_module.addObjectFile(path);
+            }
         }
         exe.subsystem = .windows;
 

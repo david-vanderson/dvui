@@ -1374,7 +1374,7 @@ pub fn cacheLayoutNext(self: *TextLayoutWidget) Region {
             self.byte_heights_new.appendSlice(dvui.currentWindow().arena(), self.byte_heights[i..start]) catch {};
 
             // look for negative space we can skip, need two consecutive same line non-visible BytePos
-            const last = self.byte_height_after_idx orelse self.byte_heights.len - 1;
+            const last = self.byte_height_after_idx orelse (self.byte_heights.len - 1);
             var end: ?usize = null;
             if (start + 1 < last) {
                 if (cacheLayoutPair(self.byte_heights[start + 1 .. last], need)) |k| {
@@ -1496,7 +1496,7 @@ pub fn cacheLayoutNext(self: *TextLayoutWidget) Region {
 
     // look for negative space we can skip, need two consecutive same line
     // non-visible BytePos (must be on same side of visible rect)
-    const last = self.byte_height_after_idx orelse self.byte_heights.len - 1;
+    const last = self.byte_height_after_idx orelse (self.byte_heights.len - 1);
     if (start < last) {
         if (cacheLayoutPair(self.byte_heights[start..last], need)) |k| {
             end_byte = self.addEdits(self.byte_heights[start + k].byte);

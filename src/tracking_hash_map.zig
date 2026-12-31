@@ -33,8 +33,8 @@ pub fn TrackingAutoHashMap(
         const Self = @This();
 
         const Context = if (K == []const u8) std.hash_map.StringContext else std.hash_map.AutoContext(K);
-        pub const HashMap = std.HashMapUnmanaged(K, Tracked(V), Context, std.hash_map.default_max_load_percentage);
-        pub const RetainHashMap = std.HashMapUnmanaged(K, retainToken, Context, std.hash_map.default_max_load_percentage);
+        pub const HashMap = std.hash_map.Custom(K, Tracked(V), Context, std.hash_map.default_max_load_percentage);
+        pub const RetainHashMap = std.hash_map.Custom(K, retainToken, Context, std.hash_map.default_max_load_percentage);
 
         pub const Entry = struct {
             key_ptr: *K,
@@ -92,14 +92,11 @@ pub fn TrackingAutoHashMap(
             /// probes the whole capacity.
             pub fn next_resetting(it: *Iterator) ?KV {
                 const entry = it.nextUnused() orelse {
-                    if (it.removed_any) it.map.rehash(Context{});
+                    if (it.removed_any) it.map.rehash();
                     it.removed_any = false;
                     return null;
                 };
                 it.removed_any = true;
-                // This locking asserts that the removal doesn't invalidate the iterator
-                it.map.lockPointers();
-                defer it.map.unlockPointers();
                 defer it.map.removeByPtr(entry.key_ptr);
                 return .{ .key = entry.key_ptr.*, .value = entry.value_ptr.inner, .used = entry.value_ptr.used };
             }
@@ -194,8 +191,6 @@ pub fn TrackingAutoHashMap(
         }
 
         pub fn retainClear(self: *Self, token: retainToken) void {
-            self.retain_map.lockPointers();
-            defer self.retain_map.unlockPointers();
             var it = self.retain_map.iterator();
             while (it.next()) |entry| {
                 if (entry.value_ptr.* == token) {

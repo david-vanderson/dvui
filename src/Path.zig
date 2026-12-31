@@ -772,7 +772,7 @@ fn hashPathsRelative(hasher: *dvui.Hasher, paths: []const Path, origin: [2]f32) 
                 .line => |end| words.reserve(3).* = .{ tag, bits(end[0] - ox), bits(end[1] - oy) },
                 .quadratic => |curve| words.reserve(5).* = .{ tag, bits(curve.control[0] - ox), bits(curve.control[1] - oy), bits(curve.end[0] - ox), bits(curve.end[1] - oy) },
                 .cubic => |curve| words.reserve(7).* = .{ tag, bits(curve.control_0[0] - ox), bits(curve.control_0[1] - oy), bits(curve.control_1[0] - ox), bits(curve.control_1[1] - oy), bits(curve.end[0] - ox), bits(curve.end[1] - oy) },
-                .arc => |arc| words.reserve(7).* = .{ tag, bits(arc.radius[0]), bits(arc.radius[1]), bits(arc.rotation), bits(arc.end[0] - ox), bits(arc.end[1] - oy), @as(u32, @intFromBool(arc.large_arc)) | @as(u32, @intFromBool(arc.sweep)) << 1 },
+                .arc => |arc| words.reserve(7).* = .{ tag, bits(arc.radius[0]), bits(arc.radius[1]), bits(arc.rotation), bits(arc.end[0] - ox), bits(arc.end[1] - oy), @as(u32, @intFromBool(arc.large_arc)) | (@as(u32, @intFromBool(arc.sweep)) << 1) },
                 .circle_arc => |arc| words.reserve(6).* = .{ tag, bits(arc.center[0] - ox), bits(arc.center[1] - oy), bits(arc.radius), bits(arc.start_angle), bits(arc.end_angle) },
             }
         }

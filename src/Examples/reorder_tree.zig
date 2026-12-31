@@ -50,7 +50,7 @@ var g_cross_drag_item: ?usize = null;
 // when a parent branch is closed or the tree is not processed.
 var reorder_tree_buffer: [2048]u8 = undefined;
 var reorder_tree_fba = std.heap.FixedBufferAllocator.init(&reorder_tree_buffer);
-var reorder_tree_open_branches = std.AutoHashMap(dvui.Id, void).init(reorder_tree_fba.allocator());
+var reorder_tree_open_branches = std.hash_map.Auto(dvui.Id, void).empty;
 
 pub fn reorderLists() void {
     const uniqueId = dvui.parentGet().extendId(@src(), 0);
@@ -634,7 +634,7 @@ fn exampleFileTreeSearch(directory: []const u8, base_entries: *MutableTreeEntry.
 
             if (branch.expander(@src(), .{ .indent = 14 }, expander_opts_override.override(expander_options))) {
                 // The expander is open, so we need to add the branch to our tracking map
-                reorder_tree_open_branches.put(branch_id, {}) catch {
+                reorder_tree_open_branches.put(reorder_tree_fba.allocator(), branch_id, {}) catch {
                     dvui.log.debug("Failed to track branch state!", .{});
                 };
 

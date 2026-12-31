@@ -409,7 +409,7 @@ pub fn textSizeEx(self: Font, text: []const u8, opts: TextSizeOptions) TextSize 
 pub const Cache = @import("FontCache.zig");
 
 pub const FreeType = struct {
-    pub const OpenFlags = packed struct(c_int) {
+    pub const OpenFlags = bitpack struct(c_int) {
         memory: bool = false,
         stream: bool = false,
         path: bool = false,
@@ -418,7 +418,7 @@ pub const FreeType = struct {
         _padding: u27 = 0,
     };
 
-    pub const LoadFlags = packed struct(c_int) {
+    pub const LoadFlags = bitpack struct(c_int) {
         no_scale: bool = false,
         no_hinting: bool = false,
         render: bool = false,

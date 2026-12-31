@@ -1117,7 +1117,7 @@ pub fn cell(self: *GridWidget, cell_opts: CellOptions, opts: dvui.Options) *Cell
         }
     }
 
-    const id_extra: usize = (cell_opts.col << @bitSizeOf(usize) / 2) | cell_opts.row;
+    const id_extra: usize = (cell_opts.col << (@bitSizeOf(usize) / 2)) | cell_opts.row;
     const defs: dvui.Options = .{ .role = .grid_cell, .rect = rect, .id_extra = id_extra };
 
     self.cell_widget.init(@src(), .{ .grid = self, .col = cell_opts.col, .row = cell_opts.row, .grid_focus = grid_focus, .draw_focus = cell_opts.draw_focus }, defs.override(opts));

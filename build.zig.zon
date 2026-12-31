@@ -25,18 +25,18 @@
             .hash = "SDL-2.32.10-JToi34a4EgEYfCUCjSrKCF6Kmryc7Km9YP6k1qEyDMAz",
         },
         .sdl3 = .{
-            .url = "git+https://github.com/allyourcodebase/SDL?ref=main#c487899ddf4fb116e090b6c03d1acf190190124c",
-            .hash = "sdl-1.0.12+3.4.18-i4QD0RgPqgDRMeF4ALfge3F7OdExzop5V1Qer82VQuOm",
+            .url = "git+https://github.com/allyourcodebase/SDL?ref=main#ffcd6a641253a980b0a44aabf4d8ca25283e4ff5",
+            .hash = "sdl-1.3.0-dev+3.4.22-i4QD0Qc9FQCta8sSUkhoGOoETbXlpGZlZg-Q1ykdHNoU",
             .lazy = true,
         },
         .freetype = .{
-            .url = "git+https://github.com/david-vanderson/freetype#4938878b58e8481bc11ac52d6fe10a7cf6c3c7d5",
-            .hash = "freetype-2.14.1-alzUkceCqgDRZIP8PnxnNCd8jwfbwY0k1VhlTV2O5Ivo",
+            .url = "git+https://github.com/david-vanderson/freetype#9d13280af0274ad9245fe699e90a93b310858eb8",
+            .hash = "freetype-2.14.1-alzUkQKDqgApF1Bg6yxriotnpdJ8Pqoc6VcuQunP6QH5",
             .lazy = true,
         },
         .raylib = .{
-            .url = "git+https://github.com/raysan5/raylib#2dee47282ae75d241759cc35f22e4768dcd092be",
-            .hash = "raylib-6.0.0-whq8uM2eNwXVGGNZwCSIfww2flgpamJLoaJ9Tau5lbJa",
+            .url = "git+https://github.com/raysan5/raylib#b540c134a4cf69af11be7a5940b3ef77515acba6",
+            .hash = "raylib-6.0.0-whq8uG2FPwUmYUK9WqDGGcuTT65jtzkbNjqQhaPMZDri",
             .lazy = true,
         },
         .emsdk = .{
@@ -52,16 +52,6 @@
         .opengl = .{
             .url = "git+https://github.com/ypsvlq/opengl#659d2da5fcb911981d410f34d0d4236a39685065",
             .hash = "opengl-0.0.0-_Vp8-BvwKgAaj2cWMaOMKT8VFoLx0AP9kX519_4WUaV7",
-            .lazy = true,
-        },
-        .vulkan = .{
-            .url = "git+https://github.com/Snektron/vulkan-zig#6727ebe2c764eb621a2b56c460b4acded72e76fd",
-            .hash = "vulkan-0.0.0-r7Ytx_KJAwA4dG8cx7pUBhfdqz80XWCV7xsCFHCA1upR",
-            .lazy = true,
-        },
-        .vulkan_headers = .{
-            .url = "https://github.com/KhronosGroup/Vulkan-Headers/archive/27673755cc88467e5d201001df7152475275a97f.tar.gz",
-            .hash = "N-V-__8AAIpajwKWNn9KQcY_hOcToYp6D4P-x9Nf4V1uFC2u",
             .lazy = true,
         },
         //used in the raylib-ontop example
@@ -128,8 +118,13 @@
             .lazy = true,
         },
         .translate_c = .{
-            .url = "git+https://codeberg.org/ziglang/translate-c?ref=zig-0.17.x#02ff0c523fb92a38939b04d0145c4a9602a74d56",
-            .hash = "translate_c-2.0.0-Q_BUWltOBwBYABF84EUL208pIFeUIwbBs29FmVBaafN5",
+            .url = "https://pkg.hexops.org/pkg/thirdparty/translate-c/97e75c54c6a70c7edd0f80ed138c7501f7e6bfdb.tar.gz",
+            .hash = "translate_c-3.0.0-dev.5-Q_BUWrNrBwAUdJRx9GiviM-EpTLd5J3WfRCBdKTnevvD",
+        },
+        .rc = .{
+            .url = "git+https://codeberg.org/ziglang/rc#f71a274b4848f9dac14fe70489796bfe1c9af8a4",
+            .hash = "rc-2.0.0-dev.4-rMftL4KFAADVd8T9Rkg0bf-Q6VwJ2L4vyBUMscWFl2ae",
+            .lazy = true,
         },
     },
 }

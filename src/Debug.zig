@@ -301,7 +301,7 @@ pub fn dumpDiff(self: *const Debug, writer: *std.Io.Writer, opts: DiffOptions) s
         try writer.writeAll("{\"diff\":null}");
         return;
     }
-    const to_i = @min(opts.to orelse n - 1, n - 1);
+    const to_i = @min(opts.to orelse (n - 1), n - 1);
     const from_i = @min(opts.from orelse (to_i -| 1), n - 1);
     const a = &self.frames.items[from_i];
     const b = &self.frames.items[to_i];
@@ -769,11 +769,11 @@ pub fn show(self: *Debug) void {
             }, .{});
             defer editor_float.deinit();
 
-            const title = std.fmt.allocPrint(dvui.currentWindow().lifo(), "{x} {s} (+{d})", .{
+            const title = (std.fmt.allocPrint(dvui.currentWindow().lifo(), "{x} {s} (+{d})", .{
                 wd.id,
                 wd.options.name orelse "???",
                 wd.options.idExtra(),
-            }) catch wd.options.name orelse "???";
+            }) catch wd.options.name) orelse "???";
             defer dvui.currentWindow().lifo().free(title);
 
             editor_float.dragAreaSet(dvui.windowHeader(.{ .title = title, .open_flag = &self.options_editor_open }));
@@ -1434,7 +1434,7 @@ fn stylePage(self: *Options, id: dvui.Id) bool {
     } else {
         self.box_shadow = null;
     }
-    if (box_shadow_orig == null and self.box_shadow != null or box_shadow_orig != null and self.box_shadow == null) {
+    if ((box_shadow_orig == null and self.box_shadow != null) or (box_shadow_orig != null and self.box_shadow == null)) {
         changed = true;
     } else if (box_shadow_orig != null and self.box_shadow != null) {
         changed = !std.mem.eql(u8, std.mem.asBytes(&self.box_shadow.?), std.mem.asBytes(&box_shadow_orig.?));

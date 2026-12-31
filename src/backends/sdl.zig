@@ -1860,14 +1860,14 @@ pub fn textureBlend(_: *SDLBackend, texture: dvui.Texture, blend: dvui.Backend.T
 pub fn readPixels(self: *SDLBackend, rect: dvui.Rect.Physical, pixels_out: [*]u8) !void {
     if (!sdl3) return dvui.Backend.TextureError.TextureRead;
     const r: c.SDL_Rect = .{ .x = @intFromFloat(rect.x), .y = @intFromFloat(rect.y), .w = @intFromFloat(rect.w), .h = @intFromFloat(rect.h) };
-    var surface: *c.SDL_Surface = c.SDL_RenderReadPixels(self.renderer, &r) orelse
-        logErr("SDL_RenderReadPixels in readPixels") catch
+    var surface: *c.SDL_Surface = (c.SDL_RenderReadPixels(self.renderer, &r) orelse
+        logErr("SDL_RenderReadPixels in readPixels")) catch
         return dvui.Backend.TextureError.TextureRead;
     defer c.SDL_DestroySurface(surface);
     if (surface.*.w != r.w or surface.*.h != r.h) return dvui.Backend.TextureError.TextureRead;
     if (surface.*.format != c.SDL_PIXELFORMAT_ABGR8888) {
-        const converted = c.SDL_ConvertSurface(surface, c.SDL_PIXELFORMAT_ABGR8888) orelse
-            logErr("SDL_ConvertSurface in readPixels") catch
+        const converted = (c.SDL_ConvertSurface(surface, c.SDL_PIXELFORMAT_ABGR8888) orelse
+            logErr("SDL_ConvertSurface in readPixels")) catch
             return dvui.Backend.TextureError.TextureRead;
         c.SDL_DestroySurface(surface);
         surface = converted;
@@ -1891,8 +1891,8 @@ pub fn textureReadTarget(self: *SDLBackend, texture: dvui.TextureTarget, pixels_
             "SDL_SetRenderTarget in textureReadTarget",
         ) catch log.err("Could not reset render target", .{});
 
-        var surface: *c.SDL_Surface = c.SDL_RenderReadPixels(self.renderer, null) orelse
-            logErr("SDL_RenderReadPixels in textureReadTarget") catch
+        var surface: *c.SDL_Surface = (c.SDL_RenderReadPixels(self.renderer, null) orelse
+            logErr("SDL_RenderReadPixels in textureReadTarget")) catch
             return dvui.Backend.TextureError.TextureRead;
         defer c.SDL_DestroySurface(surface);
 
@@ -1906,8 +1906,8 @@ pub fn textureReadTarget(self: *SDLBackend, texture: dvui.TextureTarget, pixels_
 
         // TODO: most common format is RGBA8888, doing conversion during copy to pixels_out should be faster
         if (surface.*.format != c.SDL_PIXELFORMAT_ABGR8888) {
-            surface = c.SDL_ConvertSurface(surface, c.SDL_PIXELFORMAT_ABGR8888) orelse
-                logErr("SDL_ConvertSurface in textureReadTarget") catch
+            surface = (c.SDL_ConvertSurface(surface, c.SDL_PIXELFORMAT_ABGR8888) orelse
+                logErr("SDL_ConvertSurface in textureReadTarget")) catch
                 return dvui.Backend.TextureError.TextureRead;
         }
         @memcpy(pixels_out[0 .. texture.width * texture.height * 4], @as(?[*]u8, @ptrCast(surface.*.pixels)).?[0 .. texture.width * texture.height * 4]);
