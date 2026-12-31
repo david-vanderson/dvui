@@ -568,13 +568,16 @@ fn logEventAddError(src: std.builtin.SourceLocation, err: anyerror) void {
 
 /// Must be called at the end of each frame.
 /// Pushes any nodes created during the frame to the accesskit tree.
+/// Does nothing if the window has no adapter, as a window created hidden has none.
 pub fn pushUpdates(self: *AccessKit) void {
     const io = dvui.io;
     self.mutex.lockUncancelable(io);
     defer self.mutex.unlock(io);
 
+    const adapter = self.adapter orelse return;
+
     if (builtin.os.tag == .linux)
-        c.accesskit_unix_adapter_update_window_focus_state(self.adapter.?, true);
+        c.accesskit_unix_adapter_update_window_focus_state(adapter, true);
 
     if (self.status != .on) {
         return;
@@ -629,23 +632,23 @@ pub fn pushUpdates(self: *AccessKit) void {
 
     if (builtin.os.tag == .windows) {
         if (dvui.backend.kind == .dx11) {
-            const queued_events = c.accesskit_windows_adapter_update_if_active(self.adapter.?, frameTreeUpdate, self);
+            const queued_events = c.accesskit_windows_adapter_update_if_active(adapter, frameTreeUpdate, self);
             if (queued_events) |events| {
                 c.accesskit_windows_queued_events_raise(events);
             }
         } else {
-            const queued_events = c.accesskit_windows_subclassing_adapter_update_if_active(self.adapter.?, frameTreeUpdate, self);
+            const queued_events = c.accesskit_windows_subclassing_adapter_update_if_active(adapter, frameTreeUpdate, self);
             if (queued_events) |events| {
                 c.accesskit_windows_queued_events_raise(events);
             }
         }
     } else if (builtin.os.tag.isDarwin()) {
-        const queued_events = c.accesskit_macos_subclassing_adapter_update_if_active(self.adapter.?, frameTreeUpdate, self);
+        const queued_events = c.accesskit_macos_subclassing_adapter_update_if_active(adapter, frameTreeUpdate, self);
         if (queued_events) |events| {
             c.accesskit_macos_queued_events_raise(events);
         }
     } else if (builtin.os.tag == .linux) {
-        c.accesskit_unix_adapter_update_if_active(self.adapter.?, frameTreeUpdate, self);
+        c.accesskit_unix_adapter_update_if_active(adapter, frameTreeUpdate, self);
     }
 
     self.nodes.clearAndFree(window.gpa);
