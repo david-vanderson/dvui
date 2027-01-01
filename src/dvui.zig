@@ -2696,8 +2696,6 @@ pub fn tabIndexDirectionEx(angle: f32, event_num: ?u16, tabidxs: []dvui.TabIndex
                     start.y += d * unit.y;
                     start.x = std.math.clamp(start.x, r.x, r.x + r.w);
                     start.y = std.math.clamp(start.y, r.y, r.y + r.h);
-
-                    //Path.stroke(.{ .start = start }, .{ .thickness = 10.0, .color = .red, .endcap_style = .round });
                 }
             }
         }
@@ -3055,18 +3053,9 @@ pub const WindowHeaderOptions = struct {
 ///
 /// Only valid between `Window.begin`and `Window.end`.
 pub fn windowHeader(options: WindowHeaderOptions) Rect.Physical {
-    var over = dvui.overlay(@src(), .{ .expand = .horizontal, .name = "WindowHeader" });
+    var header = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .name = "WindowHeader" });
     const bo = dvui.currentWindow().button_order;
-
-    const align_x: f32 = if (bo == .ok_cancel) 0.0 else 0.5;
-    dvui.labelNoFmt(@src(), options.title, .{ .align_x = align_x }, .{
-        .expand = .horizontal,
-        .font = .theme(.heading),
-        .padding = .{ .x = 6, .y = 6, .w = 6, .h = 4 },
-        .label = .{ .for_id = dvui.subwindowCurrentId() },
-    });
-
-    const hbox = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .both });
+    const font: Font = .theme(.heading);
 
     if (options.open_flag) |of| {
         const opts: Options = .{
@@ -3099,14 +3088,34 @@ pub fn windowHeader(options: WindowHeaderOptions) Rect.Physical {
     }
 
     if (options.right_str) |rs| {
-        dvui.labelNoFmt(@src(), rs, .{}, .{ .gravity_x = 1.0 });
+        dvui.labelNoFmt(@src(), rs, .{}, .{
+            .gravity_x = 1.0,
+            .padding = .{ .x = 6, .y = 6, .w = 6, .h = 4 },
+        });
     }
 
-    hbox.deinit();
+    var lw: LabelWidget = undefined;
+    lw.initNoFmt(@src(), options.title, .{}, .{
+        .expand = .horizontal,
+        .font = font,
+        .padding = .{ .x = 6, .y = 6, .w = 6, .h = 4 },
+        .label = .{ .for_id = dvui.subwindowCurrentId() },
+    });
+
+    if (bo == .cancel_ok) {
+        // align the title with the window if possible
+        // change label alignment now we know how big the text is
+        const window_center = header.data().contentRect().w / 2 - (lw.data().rect.x + lw.data().min_size.w / 2);
+        lw.init_options.align_x = std.math.clamp(window_center / (lw.data().rect.w - lw.data().min_size.w), 0, 1);
+    }
+    lw.draw();
+    lw.deinit();
+
+    // _ = dvui.separator(@src(), .{ .rect = .{ .x = header.data().contentRect().w / 2 }, .expand = .vertical, .color_fill = .red });
 
     const evts = events();
     for (evts) |*e| {
-        if (!eventMatch(e, .{ .id = over.data().id, .r = over.data().contentRectScale().r }))
+        if (!eventMatch(e, .{ .id = header.data().id, .r = header.data().contentRectScale().r }))
             continue;
 
         if (e.evt == .mouse and e.evt.mouse.action == .press and e.evt.mouse.button.pointer()) {
@@ -3116,13 +3125,13 @@ pub fn windowHeader(options: WindowHeaderOptions) Rect.Physical {
         } else if (e.evt == .mouse and e.evt.mouse.action == .focus) {
             // our window will already be focused, but this prevents the window
             // from clearing the focused widget
-            e.handle(@src(), over.data());
+            e.handle(@src(), header.data());
         }
     }
 
-    var ret = over.data().rectScale().r;
+    var ret = header.data().rectScale().r;
 
-    over.deinit();
+    header.deinit();
 
     const swd = dvui.separator(@src(), .{ .expand = .horizontal });
     ret.h += swd.rectScale().r.h;

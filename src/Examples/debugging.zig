@@ -11,6 +11,13 @@ pub fn debuggingErrors() void {
         _ = dvui.sliderEntry(@src(), "{d:0.1}", .{ .value = &dvui.scroll_speed, .min = 0.1, .max = 100, .interval = 0.1 }, .{});
     }
 
+    {
+        var hbox = dvui.box(@src(), .{ .dir = .horizontal }, .{});
+        defer hbox.deinit();
+        dvui.label(@src(), "Dialog Button Order", .{}, .{ .gravity_y = 0.5 });
+        _ = dvui.dropdownEnum(@src(), dvui.enums.DialogButtonOrder, .{ .choice = &dvui.currentWindow().button_order }, .{}, .{});
+    }
+
     _ = dvui.checkbox(@src(), &dvui.currentWindow().kerning, "Kerning", .{});
 
     _ = dvui.checkbox(@src(), &dvui.currentWindow().snap_to_pixels, "Snap to pixels", .{});
