@@ -145,8 +145,6 @@ const State = struct {
     te_focus_on_touchdown: bool = false,
     sel_start_r: Rect = .{},
     sel_end_r: Rect = .{},
-    click_num: u8 = 0,
-    click_num_pt: dvui.Point.Physical = .{},
 };
 
 const cache_layout_debug = false;
@@ -2489,12 +2487,12 @@ pub fn processEvent(self: *TextLayoutWidget, e: *Event) void {
                     self.sel_move = .{ .mouse = .{ .down_pt = p } };
                     self.scroll_to_cursor = true;
 
-                    if (self.state.click_num == 1) {
-                        // select word we touched
-                        self.sel_move = .{ .expand_pt = .{ .which = .word, .pt = p } };
-                    } else if (self.state.click_num == 2) {
-                        // select line we touched
-                        self.sel_move = .{ .expand_pt = .{ .which = .line, .pt = p } };
+                    // a double click selects the word, a triple the line,
+                    // and the next click of the run starts again
+                    switch ((me.clicks -| 1) % 3) {
+                        1 => self.sel_move = .{ .expand_pt = .{ .which = .word, .pt = p } },
+                        2 => self.sel_move = .{ .expand_pt = .{ .which = .line, .pt = p } },
+                        else => {},
                     }
                 }
             } else if (me.action == .release and (me.button.pointer() or me.button == .middle) and dvui.captured(self.data().id)) {
@@ -2504,14 +2502,6 @@ pub fn processEvent(self: *TextLayoutWidget, e: *Event) void {
                     // click without drag
                     self.click_pt = self.data().contentRectScale().pointFromPhysical(me.p);
                     self.click_event = e.evt;
-
-                    if (me.button.pointer()) {
-                        self.state.click_num += 1;
-                        self.state.click_num_pt = me.p;
-                        if (self.state.click_num >= 3) {
-                            self.state.click_num = 0;
-                        }
-                    }
                 }
 
                 if (me.button.touch()) {
@@ -2548,7 +2538,6 @@ pub fn processEvent(self: *TextLayoutWidget, e: *Event) void {
                 dvui.dragEnd(me.button);
             } else if (me.action == .motion and dvui.captured(self.data().id)) {
                 if (dvui.dragging(me, null)) |_| {
-                    self.state.click_num = 0;
                     if (!me.button.touch()) {
                         e.handle(@src(), self.data());
                         if (self.sel_move == .mouse) {
@@ -2568,13 +2557,6 @@ pub fn processEvent(self: *TextLayoutWidget, e: *Event) void {
                         // containing scroll container can get it
                         dvui.captureMouse(null, e.num - 1); // stop possible drag and capture
                         dvui.dragEnd(me.button);
-                    }
-                }
-            } else if (me.action == .motion) {
-                if (self.state.click_num > 0) {
-                    const dp = me.p.diff(self.state.click_num_pt).toNatural();
-                    if (@abs(dp.x) > dvui.Dragging.threshold or @abs(dp.y) > dvui.Dragging.threshold) {
-                        self.state.click_num = 0;
                     }
                 }
             } else if (me.action == .position) {
@@ -2776,6 +2758,45 @@ test {
     @import("std").testing.refAllDecls(@This());
 }
 
+test "a double click selects the word and a triple click the line" {
+    var t = try dvui.testing.init(.{ .window_size = .{ .w = 400, .h = 200 } });
+    defer t.deinit();
+
+    const fns = struct {
+        var selection: Selection = .{};
+
+        fn frame() !dvui.App.Result {
+            var tl = dvui.textLayout(@src(), .{}, .{ .tag = "click-text" });
+            tl.addText("abcdefgh ijk", .{});
+            selection = tl.selection.*;
+            tl.deinit();
+            return .ok;
+        }
+    };
+
+    try dvui.testing.settle(fns.frame);
+    try dvui.testing.moveTo("click-text");
+
+    try dvui.testing.click(.left);
+    try dvui.testing.settle(fns.frame);
+    try std.testing.expectEqual(fns.selection.start, fns.selection.end);
+
+    try dvui.testing.click(.left);
+    try dvui.testing.settle(fns.frame);
+    try std.testing.expectEqual(0, fns.selection.start);
+    try std.testing.expectEqual(8, fns.selection.end);
+
+    try dvui.testing.click(.left);
+    try dvui.testing.settle(fns.frame);
+    try std.testing.expectEqual(0, fns.selection.start);
+    try std.testing.expectEqual(12, fns.selection.end);
+
+    // the fourth click of the run starts again
+    try dvui.testing.click(.left);
+    try dvui.testing.settle(fns.frame);
+    try std.testing.expectEqual(fns.selection.start, fns.selection.end);
+}
+
 test "State left at deinit comes back next frame" {
     var t = try dvui.testing.init(.{ .window_size = .{ .w = 400, .h = 200 } });
     defer t.deinit();
@@ -2788,8 +2809,7 @@ test "State left at deinit comes back next frame" {
                 var tl = dvui.textLayout(@src(), .{}, .{});
                 seen = tl.state.*;
                 tl.addText("a", .{});
-                tl.state.click_num = 2;
-                tl.state.click_num_pt = .{ .x = 5, .y = 6 };
+                tl.state.te_show_context_menu = false;
                 tl.state.te_focus_on_touchdown = true;
                 tl.state.te_first = false;
                 tl.deinit();
@@ -2800,12 +2820,11 @@ test "State left at deinit comes back next frame" {
 
     _ = try dvui.testing.step(fns.frame);
     try std.testing.expectEqual(true, fns.seen.te_first);
-    try std.testing.expectEqual(@as(u8, 0), fns.seen.click_num);
+    try std.testing.expectEqual(true, fns.seen.te_show_context_menu);
     try std.testing.expectEqual(false, fns.seen.te_focus_on_touchdown);
 
     _ = try dvui.testing.step(fns.frame);
     try std.testing.expectEqual(false, fns.seen.te_first);
-    try std.testing.expectEqual(@as(u8, 2), fns.seen.click_num);
-    try std.testing.expectEqual(dvui.Point.Physical{ .x = 5, .y = 6 }, fns.seen.click_num_pt);
+    try std.testing.expectEqual(false, fns.seen.te_show_context_menu);
     try std.testing.expectEqual(true, fns.seen.te_focus_on_touchdown);
 }

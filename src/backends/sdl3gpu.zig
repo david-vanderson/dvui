@@ -1851,7 +1851,11 @@ pub fn addEvent(self: *SDLBackend, win: *dvui.Window, event: c.SDL_Event) !bool 
                 return false;
             }
 
-            return try win.addEventMouseButton(SDL_mouse_button_to_dvui(event.button.button), .press);
+            return try win.addEventPointer(.{
+                .button = SDL_mouse_button_to_dvui(event.button.button),
+                .action = .press,
+                .clicks = event.button.clicks,
+            });
         },
         c.SDL_EVENT_MOUSE_BUTTON_UP => {
             const touch = event.motion.which == c.SDL_TOUCH_MOUSEID;
@@ -1866,7 +1870,11 @@ pub fn addEvent(self: *SDLBackend, win: *dvui.Window, event: c.SDL_Event) !bool 
                 return false;
             }
 
-            return try win.addEventMouseButton(SDL_mouse_button_to_dvui(event.button.button), .release);
+            return try win.addEventPointer(.{
+                .button = SDL_mouse_button_to_dvui(event.button.button),
+                .action = .release,
+                .clicks = event.button.clicks,
+            });
         },
         c.SDL_EVENT_MOUSE_WHEEL => {
             // .precise added in 2.0.18

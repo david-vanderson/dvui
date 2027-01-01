@@ -1230,6 +1230,11 @@ pub fn attach(
         window_state.dvui_window.accesskit.initialize();
     }
 
+    // Win32 counts no clicks past a double, so dvui counts them, by the
+    // system's interval and its rectangle around the first click.
+    window_state.dvui_window.click_interval_ns = @as(i128, win32.GetDoubleClickTime()) * std.time.ns_per_ms;
+    window_state.dvui_window.click_distance = @as(f32, @floatFromInt(win32.GetSystemMetrics(win32.SM_CXDOUBLECLK))) / 2;
+
     std.debug.assert(stateFromHwnd(hwnd) == window_state);
     return contextFromHwnd(hwnd);
 }
