@@ -108,7 +108,7 @@ pub fn linkSdl3(
                 // NOTE: published for installAndroidSdl3() below. The NDK links libSDL3.a into
                 // the app's JNI .so, and Gradle compiles SDL's Java side from the same source.
                 opts.b.installArtifact(sdl3.artifact("SDL3"));
-                opts.b.addNamedLazyPath("sdl3_android_java", sdl3.path("android-project/app/src/main/java"));
+                opts.b.addNamedLazyPath("sdl3_android_java", sdl3.namedLazyPath("sdl3_android_java"));
             } else {
                 sdl_translate_c.addIncludePath(sdl3.artifact("SDL3").getEmittedIncludeTree());
                 sdl_mod.linkLibrary(sdl3.artifact("SDL3"));
@@ -615,6 +615,7 @@ pub fn buildBackend(
                 lib.root_module.addCSourceFile(.{
                     .file = objc_file,
                     .language = .objective_c,
+                    .flags = &.{"-fno-objc-msgsend-class-selector-stubs"},
                 });
                 sdl_mod.linkLibrary(lib);
             }
@@ -728,6 +729,7 @@ pub fn buildBackend(
                     sdl_mod.addCSourceFile(.{
                         .file = b.path("src/backends/macos_monitor.m"),
                         .language = .objective_c,
+                        .flags = &.{"-fno-objc-msgsend-class-selector-stubs"},
                     });
                 }
 

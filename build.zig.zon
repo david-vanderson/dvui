@@ -76,7 +76,16 @@
             .hash = "N-V-__8AAEFGZhErLHq9UH3Pw21WPLBLfjYaqLIboPjbQHTB",
             .lazy = true,
         },
-
+        .vulkan = .{
+            .url = "git+https://github.com/Snektron/vulkan-zig#6727ebe2c764eb621a2b56c460b4acded72e76fd",
+            .hash = "vulkan-0.0.0-r7Ytx_KJAwA4dG8cx7pUBhfdqz80XWCV7xsCFHCA1upR",
+            .lazy = true,
+        },
+        .vulkan_headers = .{
+            .url = "https://github.com/KhronosGroup/Vulkan-Headers/archive/27673755cc88467e5d201001df7152475275a97f.tar.gz",
+            .hash = "N-V-__8AAIpajwKWNn9KQcY_hOcToYp6D4P-x9Nf4V1uFC2u",
+            .lazy = true,
+        },
         // Experimental zig bindings, any zig based backend will be located here
         .raylib_zig = .{
             .url = "git+https://github.com/raylib-zig/raylib-zig#f6de93c03197260df941b36ddf3b8dab12bcd393",
