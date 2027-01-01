@@ -3057,12 +3057,15 @@ pub const WindowHeaderOptions = struct {
 pub fn windowHeader(options: WindowHeaderOptions) Rect.Physical {
     var over = dvui.overlay(@src(), .{ .expand = .horizontal, .name = "WindowHeader" });
     const bo = dvui.currentWindow().button_order;
+    const font: Font = .theme(.heading);
 
     const align_x: f32 = if (bo == .ok_cancel) 0.0 else 0.5;
+    // Close button height: font text height + above (6) and below padding (4)
+    const close_height: f32 = if (options.open_flag != null) font.textHeight() + 10 else 0;
     dvui.labelNoFmt(@src(), options.title, .{ .align_x = align_x }, .{
         .expand = .horizontal,
-        .font = .theme(.heading),
-        .padding = .{ .x = 6, .y = 6, .w = 6, .h = 4 },
+        .font = font,
+        .padding = .{ .x = if (bo == .ok_cancel) 6 else 6 + close_height, .y = 6, .w = 6 + close_height, .h = 4 },
         .label = .{ .for_id = dvui.subwindowCurrentId() },
     });
 
