@@ -44,6 +44,10 @@ jobs:
             os: ubuntu-latest
             backend: raylib
             args: "-Duse-lld=false"
+          - # The proxy backend has no example, so only the check step compiles it
+            os: ubuntu-latest
+            backend: proxy
+            args: "check"
 
     runs-on: ${{ matrix.os }}
     # A failure on testing will stop all other builds
