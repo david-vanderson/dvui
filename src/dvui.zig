@@ -2696,8 +2696,6 @@ pub fn tabIndexDirectionEx(angle: f32, event_num: ?u16, tabidxs: []dvui.TabIndex
                     start.y += d * unit.y;
                     start.x = std.math.clamp(start.x, r.x, r.x + r.w);
                     start.y = std.math.clamp(start.y, r.y, r.y + r.h);
-
-                    //Path.stroke(.{ .start = start }, .{ .thickness = 10.0, .color = .red, .endcap_style = .round });
                 }
             }
         }
@@ -3113,7 +3111,7 @@ pub fn windowHeader(options: WindowHeaderOptions) Rect.Physical {
     lw.draw();
     lw.deinit();
 
-    _ = dvui.separator(@src(), .{ .rect = .{ .x = header.data().contentRect().w / 2 }, .expand = .vertical, .color_fill = .red });
+    // _ = dvui.separator(@src(), .{ .rect = .{ .x = header.data().contentRect().w / 2 }, .expand = .vertical, .color_fill = .red });
 
     const evts = events();
     for (evts) |*e| {
