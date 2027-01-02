@@ -2257,28 +2257,34 @@ pub fn addEvent(self: *SDLBackend, win: *dvui.Window, event: c.SDL_Event) !bool 
             if (self.log_events) {
                 log.debug("event FOCUS_GAINED", .{});
             }
-            if (dvui.accesskit_enabled and builtin.os.tag == .linux) {
-                dvui.AccessKit.c.accesskit_unix_adapter_update_window_focus_state(win.accesskit.adapter, true);
-            } else if (dvui.accesskit_enabled and builtin.os.tag == .macos) {
-                const events = dvui.AccessKit.c.accesskit_macos_subclassing_adapter_update_view_focus_state(win.accesskit.adapter, true);
-                if (events) |evts| {
-                    dvui.AccessKit.c.accesskit_macos_queued_events_raise(evts);
+            // A window created hidden has no adapter.
+            if (dvui.accesskit_enabled) if (win.accesskit.adapter) |adapter| {
+                if (builtin.os.tag == .linux) {
+                    dvui.AccessKit.c.accesskit_unix_adapter_update_window_focus_state(adapter, true);
+                } else if (builtin.os.tag == .macos) {
+                    const events = dvui.AccessKit.c.accesskit_macos_subclassing_adapter_update_view_focus_state(adapter, true);
+                    if (events) |evts| {
+                        dvui.AccessKit.c.accesskit_macos_queued_events_raise(evts);
+                    }
                 }
-            }
+            };
             return false;
         },
         if (sdl3) c.SDL_EVENT_WINDOW_FOCUS_LOST else Sdl2WinEvt(c.SDL_WINDOWEVENT_FOCUS_LOST) => {
             if (self.log_events) {
                 log.debug("event FOCUS_LOST", .{});
             }
-            if (dvui.accesskit_enabled and builtin.os.tag == .linux) {
-                dvui.AccessKit.c.accesskit_unix_adapter_update_window_focus_state(win.accesskit.adapter, false);
-            } else if (dvui.accesskit_enabled and builtin.os.tag == .macos) {
-                const events = dvui.AccessKit.c.accesskit_macos_subclassing_adapter_update_view_focus_state(win.accesskit.adapter, false);
-                if (events) |evts| {
-                    dvui.AccessKit.c.accesskit_macos_queued_events_raise(evts);
+            // A window created hidden has no adapter.
+            if (dvui.accesskit_enabled) if (win.accesskit.adapter) |adapter| {
+                if (builtin.os.tag == .linux) {
+                    dvui.AccessKit.c.accesskit_unix_adapter_update_window_focus_state(adapter, false);
+                } else if (builtin.os.tag == .macos) {
+                    const events = dvui.AccessKit.c.accesskit_macos_subclassing_adapter_update_view_focus_state(adapter, false);
+                    if (events) |evts| {
+                        dvui.AccessKit.c.accesskit_macos_queued_events_raise(evts);
+                    }
                 }
-            }
+            };
             return false;
         },
         if (sdl3) c.SDL_EVENT_WINDOW_SHOWN else Sdl2WinEvt(c.SDL_WINDOWEVENT_SHOWN) => {
@@ -2286,7 +2292,8 @@ pub fn addEvent(self: *SDLBackend, win: *dvui.Window, event: c.SDL_Event) !bool 
                 log.debug("event WINDOW_SHOWN", .{});
             }
             self.trackGeometry();
-            if (dvui.accesskit_enabled and builtin.os.tag == .linux) {
+            // A window created hidden and shown later has no adapter.
+            if (dvui.accesskit_enabled and builtin.os.tag == .linux) if (win.accesskit.adapter) |adapter| {
                 var x: i32, var y: i32 = .{ undefined, undefined };
                 _ = c.SDL_GetWindowPosition(win.backend.impl.window, &x, &y);
                 var w: i32, var h: i32 = .{ undefined, undefined };
@@ -2295,8 +2302,8 @@ pub fn addEvent(self: *SDLBackend, win: *dvui.Window, event: c.SDL_Event) !bool 
                 _ = c.SDL_GetWindowBordersSize(win.backend.impl.window, &top, &left, &bot, &right);
                 const outer_bounds: dvui.AccessKit.Rect = .{ .x0 = @floatFromInt(x - left), .y0 = @floatFromInt(y - top), .x1 = @floatFromInt(x + w + right), .y1 = @floatFromInt(y + h + bot) };
                 const inner_bounds: dvui.AccessKit.Rect = .{ .x0 = @floatFromInt(x), .y0 = @floatFromInt(y), .x1 = @floatFromInt(x + w), .y1 = @floatFromInt(y + h) };
-                dvui.AccessKit.c.accesskit_unix_adapter_set_root_window_bounds(win.accesskit.adapter.?, outer_bounds, inner_bounds);
-            }
+                dvui.AccessKit.c.accesskit_unix_adapter_set_root_window_bounds(adapter, outer_bounds, inner_bounds);
+            };
             return false;
         },
         if (sdl3) c.SDL_EVENT_WINDOW_MOVED else Sdl2WinEvt(c.SDL_WINDOWEVENT_MOVED),
