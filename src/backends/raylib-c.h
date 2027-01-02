@@ -4,4 +4,4 @@
 #include <raymath.h>
 #include <rlgl.h>
 
-#include <glfw3.h>
+#include <GLFW/glfw3.h>

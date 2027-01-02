@@ -20,6 +20,9 @@ defer_render_cmds_after: ?*std.ArrayList(dvui.RenderCommand) = null,
 last_focused_id_this_frame: Id = .zero,
 last_focused_id_in_subwindow: Id = .zero,
 last_registered_id_this_frame: Id = .zero,
+/// The widget that had the focus in the focused subwindow when it last
+/// registered, and its physical border rect then.  See `dvui.focusedWidgetRect`.
+focused_widget_rect: ?struct { id: Id, rect: dvui.Rect.Physical } = null,
 scroll_to_focused: bool = false,
 
 /// natural rect telling the backend where our text input box is:
@@ -56,6 +59,17 @@ dragging: dvui.Dragging = .{},
 
 /// Press-and-hold duration before a context menu opens from touch or long click.
 hold_menu_duration_ns: i128 = 500_000_000,
+
+/// Longest time between two presses of a button that makes them one run of
+/// clicks, as a double click.  A backend that knows the system's sets it.  See
+/// `dvui.Event.Mouse.clicks`.
+click_interval_ns: i128 = 500 * std.time.ns_per_ms,
+/// Farthest, in natural pixels along each axis, a press may be from the one
+/// before to be in its run of clicks.  A backend that knows the system's sets
+/// it.  See `dvui.Event.Mouse.clicks`.
+click_distance: f32 = 5,
+/// The run of clicks the last press began or went on with.
+click_run: ClickRun = .{},
 
 frame_time_ns: i128 = 0,
 loop_wait_target: ?i128 = null,
@@ -99,6 +113,14 @@ theme: Theme,
 /// Used by `dvui.dialog` for button order of Ok and Cancel.
 button_order: dvui.enums.DialogButtonOrder = .cancel_ok,
 
+/// Whether the focus last moved by the keyboard: a key or a text, or a move
+/// made by the program while the last input was a key.  A press of any
+/// pointer makes it false.
+focus_by_keyboard: bool = false,
+/// Whether the last input added was a key (down or repeat, not a modifier
+/// alone) and not a press of a pointer.
+input_by_keyboard: bool = false,
+
 /// Uses `gpa` allocator
 min_sizes: dvui.TrackingAutoHashMap(Id, Size, .put_only, void) = .empty,
 /// Uses `gpa` allocator
@@ -118,6 +140,8 @@ texture_cache: dvui.Texture.Cache = .{},
 /// Uses `gpa` allocator
 icon_mesh_cache: dvui.render_tvg.MeshCache = .{},
 /// Uses `gpa` allocator
+path_mesh_cache: dvui.Path.MeshCache = .{},
+/// Uses `gpa` allocator
 dialogs: dvui.Dialogs = .{},
 /// Uses `gpa` allocator
 ///
@@ -128,7 +152,7 @@ toasts: dvui.Dialogs = .{},
 keybinds: std.StringHashMapUnmanaged(dvui.enums.Keybind) = .empty,
 
 /// Uses `gpa` allocator
-child_os_wins: dvui.TrackingAutoHashMap(dvui.Id, dvui.OsWindowWidget.ChildOsWindow, .get_and_put, void) = .empty,
+child_os_wins: dvui.OsWindowWidget.ChildTrackMap = .empty,
 /// set to false by `dvui.OsWindow` to spot child windows.
 ///  Noticably allow `dvui.debug` to know when we reach the "last" `dvui.end()`
 is_primary: bool = true,
@@ -294,6 +318,16 @@ pub fn init(
 
         try self.keybinds.putNoClobber(self.gpa, "next_widget", .{ .key = .tab, .shift = false });
         try self.keybinds.putNoClobber(self.gpa, "prev_widget", .{ .key = .tab, .shift = true });
+
+        // opens the context menu of the focused widget, see `dvui.context`
+        try self.keybinds.putNoClobber(self.gpa, "context_menu", .{ .key = .menu, .also = "context_menu_1" });
+        try self.keybinds.putNoClobber(self.gpa, "context_menu_1", .{
+            .key = .f10,
+            .shift = true,
+            .control = false,
+            .alt = false,
+            .command = false,
+        });
     }
 
     switch (kb) {
@@ -494,6 +528,7 @@ pub fn deinit(self: *Self) void {
 
     self.texture_cache.deinit(self.gpa, self.backend);
     self.icon_mesh_cache.deinit(self.gpa);
+    self.path_mesh_cache.deinit(self.gpa);
     self.fonts.deinit(self.gpa, self.backend);
 
     if (self.is_primary)
@@ -584,6 +619,7 @@ pub fn focusWidget(self: *Self, id: ?Id, subwindow_id: ?Id, event_num: ?u16) voi
     if (self.subwindows.get(swid)) |sw| {
         if (sw.focused_widget_id == id) return;
         sw.focused_widget_id = id;
+        self.focus_by_keyboard = self.byKeyboard(event_num);
         if (event_num) |en| {
             self.focusEvents(en, sw.focused_widget_id);
         }
@@ -648,12 +684,28 @@ pub fn focusSubwindow(self: *Self, subwindow_id: ?Id, event_num: ?u16) void {
     if (self.subwindows.focused_id == winId) return;
 
     self.subwindows.focused_id = winId;
+    self.focus_by_keyboard = self.byKeyboard(event_num);
     self.refreshWindow(@src(), null);
     if (event_num) |en| {
         if (self.subwindows.focused()) |sw| {
             self.focusEvents(en, sw.focused_widget_id);
         }
     }
+}
+
+/// True if the focus move caused by event `event_num` came from the keyboard,
+/// meaning the event is a key or text event.  If `event_num` is null or is not
+/// among this frame's events, returns whether the last input was a key.
+fn byKeyboard(self: *const Self, event_num: ?u16) bool {
+    if (event_num) |en| {
+        for (self.events.items) |e| {
+            if (e.num == en) return switch (e.evt) {
+                .key, .text => true,
+                .mouse, .window, .app => false,
+            };
+        }
+    }
+    return self.input_by_keyboard;
 }
 
 // Only for keyboard events
@@ -710,6 +762,7 @@ pub fn addEventKey(self: *Self, event: Event.Key) std.mem.Allocator.Error!bool {
     self.positionMouseEventRemove();
 
     self.modifiers = event.mod;
+    if (event.action != .up and !event.code.isModifier()) self.input_by_keyboard = true;
 
     self.event_num += 1;
     try self.events.append(self.arena(), Event{
@@ -890,7 +943,49 @@ pub const AddEventPointerOptions = struct {
     action: Event.Mouse.Action,
     xynorm: ?Point = null,
     target_id: ?dvui.Id = null,
+    /// For a press or a release, the system's count of the click, as SDL's
+    /// `clicks`.  `null` has dvui count it.  See `dvui.Event.Mouse.clicks`.
+    clicks: ?u8 = null,
 };
+
+/// The presses of one button in one place, each within
+/// `click_interval_ns` of the one before.
+pub const ClickRun = struct {
+    button: dvui.enums.Button = .none,
+    /// 0 before the first press.
+    count: u8 = 0,
+    time_ns: i128 = 0,
+    pt: Point.Physical = .{},
+};
+
+/// The count of a press or a release of `button` at `pt`, `clicks` where the
+/// system gave it.  A press begins a run or goes on with it.
+fn clickCount(
+    self: *Self,
+    action: Event.Mouse.Action,
+    button: dvui.enums.Button,
+    pt: Point.Physical,
+    clicks: ?u8,
+) u8 {
+    const run = self.click_run;
+    switch (action) {
+        .press => {
+            const now = self.backend.nanoTime();
+            const d = pt.diff(run.pt).scale(1 / self.natural_scale, Point.Natural);
+            const goes_on = run.count > 0 and run.button == button and
+                now - run.time_ns <= self.click_interval_ns and
+                @abs(d.x) <= self.click_distance and @abs(d.y) <= self.click_distance;
+            const count = clicks orelse if (goes_on) run.count +| 1 else 1;
+            self.click_run = .{ .button = button, .count = count, .time_ns = now, .pt = pt };
+            return count;
+        },
+        .release => {
+            if (clicks) |given| return given;
+            return if (run.button == button and run.count > 0) run.count else 1;
+        },
+        else => return 0,
+    }
+}
 
 /// Add a touch up/down event.  This is similar to addEventMouseButton but
 /// also includes a normalized (0-1) touch point.
@@ -899,6 +994,12 @@ pub const AddEventPointerOptions = struct {
 /// for a frame either before begin() or just after begin() and before
 /// calling normal dvui widgets.  end() clears the event list.
 pub fn addEventPointer(self: *Self, opts: AddEventPointerOptions) std.mem.Allocator.Error!bool {
+
+    // do this before debug check so a debug touch will set mouse_pt
+    if (opts.xynorm) |xyn| {
+        self.mouse_pt = (Point{ .x = xyn.x * self.data().rect.w, .y = xyn.y * self.data().rect.h }).scale(self.natural_scale, Point.Physical);
+    }
+
     if (dvui.debug.target == .mouse_until_click and opts.action == .press and opts.button.pointer()) {
         // a left click or touch will stop the debug stuff from following
         // the mouse, but need to stop it at the end of the frame when
@@ -917,19 +1018,21 @@ pub fn addEventPointer(self: *Self, opts: AddEventPointerOptions) std.mem.Alloca
         }
     }
 
-    if (opts.xynorm) |xyn| {
-        self.mouse_pt = (Point{ .x = xyn.x * self.data().rect.w, .y = xyn.y * self.data().rect.h }).scale(self.natural_scale, Point.Physical);
-    }
-
     if (bb.pointer()) self.pointer_last = bb;
     const target_id = opts.target_id orelse self.captureId(bb);
     const winId = self.subwindows.windowFor(self.mouse_pt);
 
+    if (opts.action == .press) {
+        self.input_by_keyboard = false;
+        self.focus_by_keyboard = false;
+    }
     if (opts.action == .press and bb.pointer()) {
         _ = try self.addEventFocus(.{ .pt = self.mouse_pt, .button = bb });
     }
 
     self.positionMouseEventRemove();
+
+    const clicks = self.clickCount(opts.action, bb, self.mouse_pt, opts.clicks);
 
     self.event_num += 1;
     try self.events.append(self.arena(), Event{
@@ -940,6 +1043,7 @@ pub fn addEventPointer(self: *Self, opts: AddEventPointerOptions) std.mem.Alloca
                 .action = opts.action,
                 .button = bb,
                 .mod = self.modifiers,
+                .clicks = clicks,
                 .p = self.mouse_pt,
                 .floating_win = winId,
             },
@@ -1328,6 +1432,7 @@ pub fn waitTime(self: *Self, end_micros: ?u32) u32 {
 
     // Now that we have the waitTime result for this windows, collect the child's ones
     // and return the smallest to ensure the window in most pressing need gets satisfaction
+    // * happens after end(), so child windows we didn't see are already gone
     var child_win_it = self.child_os_wins.iterator();
     while (child_win_it.next()) |remaining_win| {
         const w = remaining_win.value_ptr.dvui_win;
@@ -1366,8 +1471,10 @@ pub fn begin(
         self.frame_time_ns = time_ns;
     }
 
+    self.secs_since_last_frame = @as(f32, @floatFromInt(micros_since_last)) / 1_000_000;
+
     if (dvui.debug.logRefresh(null) or dvui.debug.logEvents(null)) {
-        log.debug("Window.begin frame_time_ns {d}", .{self.frame_time_ns});
+        log.debug("Window.begin frame_time_ns {d} secs {d}", .{ self.frame_time_ns, self.secs_since_last_frame });
     }
 
     self.previous_window = dvui.current_window;
@@ -1395,7 +1502,7 @@ pub fn begin(
     self.data_store.reset(self.gpa);
     self.texture_cache.reset(self.backend);
     self.icon_mesh_cache.reset();
-    self.child_os_wins.reset();
+    self.path_mesh_cache.reset(self.gpa);
     self.fonts.reset(self.gpa, self.backend);
 
     for (self.frame_times, 0..) |_, i| {
@@ -1445,7 +1552,6 @@ pub fn begin(
     _ = self.subwindows.setCurrent(self.data().id, .cast(self.data().rect));
 
     self.extra_frames_needed -|= 1;
-    self.secs_since_last_frame = @as(f32, @floatFromInt(micros_since_last)) / 1_000_000;
 
     {
         // update animations and remove dead ones
@@ -1549,6 +1655,7 @@ pub fn textInputRequested(self: *const Self) ?Rect.Natural {
 pub fn addRenderCommand(self: *Self, cmd: dvui.RenderCommand.Command, after: bool) void {
     var sw = self.subwindows.current() orelse &self.subwindows.stack.items[0];
     const render_cmd: dvui.RenderCommand = .{
+        .target = self.render_target.texture,
         .clip = self.clipRect,
         .alpha = self.alpha,
         .snap = self.snap_to_pixels,
@@ -1566,7 +1673,7 @@ pub fn addRenderCommand(self: *Self, cmd: dvui.RenderCommand.Command, after: boo
     }
 }
 
-pub fn renderCommands(self: *Self, queue: []const dvui.RenderCommand) !void {
+pub fn renderCommands(self: *Self, queue: []const dvui.RenderCommand, target: ?dvui.Texture.Target) !void {
     const old_snap = self.snap_to_pixels;
     defer self.snap_to_pixels = old_snap;
 
@@ -1584,6 +1691,10 @@ pub fn renderCommands(self: *Self, queue: []const dvui.RenderCommand) !void {
     defer self.render_target.rendering = old_rendering;
 
     for (queue) |*drc| {
+        if (drc.target == null and target != null) continue;
+        if (drc.target != null and target == null) continue;
+        if (drc.target != null and target != null and drc.target.?.ptr != target.?.ptr) continue;
+
         self.snap_to_pixels = drc.snap;
         self.kerning = drc.kerning;
         self.clipRect = drc.clip;
@@ -1612,7 +1723,7 @@ pub fn renderCommands(self: *Self, queue: []const dvui.RenderCommand) !void {
             .pathStroke => |ps| {
                 var options = ps.opts;
                 options.color = options.color.opacity(self.alpha);
-                var triangles = try ps.path.strokeTriangles(self.lifo(), options);
+                var triangles = try dvui.Path.strokeTriangles(self.lifo(), ps.paths, options);
                 defer triangles.deinit(self.lifo());
                 try dvui.renderTriangles(triangles, triangles.texture);
             },
@@ -1702,13 +1813,13 @@ pub fn endRendering(self: *Self, opts: endOptions) void {
         dvui.debug.show();
 
     for (self.subwindows.stack.items) |*sw| {
-        self.renderCommands(sw.render_cmds.items) catch |err| {
+        self.renderCommands(sw.render_cmds.items, self.render_target.texture) catch |err| {
             dvui.logError(@src(), err, "Failed to render commands for subwindow {x}", .{sw.id});
         };
         // Set to empty because it's allocated on the arena and will be freed there
         sw.render_cmds = .empty;
 
-        self.renderCommands(sw.render_cmds_after.items) catch |err| {
+        self.renderCommands(sw.render_cmds_after.items, self.render_target.texture) catch |err| {
             dvui.logError(@src(), err, "Failed to render commands after for subwindow {x}", .{sw.id});
         };
         // Set to empty because it's allocated on the arena and will be freed there
@@ -2056,6 +2167,84 @@ test "renderStats and frameTiming are populated after a frame" {
     try std.testing.expect(ft.build_ns > 0);
     try std.testing.expect(ft.render_ns > 0);
     try std.testing.expect(ft.total_ns >= ft.build_ns + ft.render_ns);
+}
+
+/// Adds a press or a release and gives the count of its click.
+fn testClick(win: *Self, button: dvui.enums.Button, action: Event.Mouse.Action, clicks: ?u8) !u8 {
+    _ = try win.addEventPointer(.{ .button = button, .action = action, .clicks = clicks });
+    var i = win.events.items.len;
+    while (i > 0) {
+        i -= 1;
+        const e = win.events.items[i];
+        if (e.evt == .mouse and std.meta.activeTag(e.evt.mouse.action) == std.meta.activeTag(action)) {
+            return e.evt.mouse.clicks;
+        }
+    }
+    return error.TestUnexpectedResult;
+}
+
+test "a press in the place of the one before goes on with its run of clicks" {
+    var t = try dvui.testing.init(.{});
+    defer t.deinit();
+    const win = t.window;
+    const scale = win.natural_scale;
+
+    _ = try win.addEventMouseMotion(.{ .pt = .{ .x = 100, .y = 100 } });
+    for (1..4) |n| {
+        try std.testing.expectEqual(n, try testClick(win, .left, .press, null));
+        try std.testing.expectEqual(n, try testClick(win, .left, .release, null));
+    }
+
+    // as far as click_distance is still the place
+    _ = try win.addEventMouseMotion(.{ .pt = .{ .x = 100 + win.click_distance * scale, .y = 100 } });
+    try std.testing.expectEqual(4, try testClick(win, .left, .press, null));
+    // the place is the press before's
+    const far = 100 + (2 * win.click_distance + 1) * scale;
+    _ = try win.addEventMouseMotion(.{ .pt = .{ .x = far, .y = 100 } });
+    try std.testing.expectEqual(1, try testClick(win, .left, .press, null));
+
+    // another button begins a run of its own
+    try std.testing.expectEqual(1, try testClick(win, .right, .press, null));
+    try std.testing.expectEqual(1, try testClick(win, .right, .release, null));
+    try std.testing.expectEqual(1, try testClick(win, .left, .press, null));
+
+    // the other actions have no count
+    _ = try win.addEventMouseMotion(.{ .pt = .{ .x = 10, .y = 10 } });
+    const last = win.events.items[win.events.items.len - 1];
+    try std.testing.expectEqual(0, last.evt.mouse.clicks);
+}
+
+test "a press past click_interval_ns begins a run of clicks" {
+    var t = try dvui.testing.init(.{});
+    defer t.deinit();
+    const win = t.window;
+
+    switch (dvui.backend.kind) {
+        .testing => {
+            // the testing backend's clock goes on with each read of it
+            const first = t.backend.time;
+            try std.testing.expectEqual(1, try testClick(win, .left, .press, null));
+            try std.testing.expectEqual(1, try testClick(win, .left, .release, null));
+            t.backend.time = first + win.click_interval_ns;
+            try std.testing.expectEqual(2, try testClick(win, .left, .press, null));
+            try std.testing.expectEqual(2, try testClick(win, .left, .release, null));
+            t.backend.time += win.click_interval_ns + 1;
+            try std.testing.expectEqual(1, try testClick(win, .left, .press, null));
+        },
+        else => return error.SkipZigTest,
+    }
+}
+
+test "the count a backend gives is the count of the click" {
+    var t = try dvui.testing.init(.{});
+    defer t.deinit();
+    const win = t.window;
+
+    try std.testing.expectEqual(2, try testClick(win, .left, .press, 2));
+    try std.testing.expectEqual(2, try testClick(win, .left, .release, 2));
+    // a press dvui counts goes on from the system's count
+    try std.testing.expectEqual(3, try testClick(win, .left, .press, null));
+    try std.testing.expectEqual(3, try testClick(win, .left, .release, null));
 }
 
 test {

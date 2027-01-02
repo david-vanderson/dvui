@@ -494,9 +494,9 @@ pub fn tryFromHex(hex_color: []const u8) FromHexError!Color {
     const step: u5 = if (is_nibble_size) 4 else 8;
     const offset: u5 = @intFromBool(has_alpha);
     return .{
-        .r = @intCast(mult * ((num >> step * (2 + offset)) & mask)),
-        .g = @intCast(mult * ((num >> step * (1 + offset)) & mask)),
-        .b = @intCast(mult * ((num >> step * (0 + offset)) & mask)),
+        .r = @intCast(mult * ((num >> (step * (2 + offset))) & mask)),
+        .g = @intCast(mult * ((num >> (step * (1 + offset))) & mask)),
+        .b = @intCast(mult * ((num >> (step * (0 + offset))) & mask)),
         .a = if (has_alpha) @intCast(mult * (num & mask)) else 0xff,
     };
 }

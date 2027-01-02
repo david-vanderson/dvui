@@ -69,6 +69,7 @@ pub const wasm = if (!builtin.is_test) struct {
     pub extern "dvui" fn wasm_textureRead(texture: u32, pixels_out: [*]u8, width: u32, height: u32) void;
     pub extern "dvui" fn wasm_renderTarget(u32) void;
     pub extern "dvui" fn wasm_textureDestroy(u32) void;
+    pub extern "dvui" fn wasm_textureLost(u32) u8;
     pub extern "dvui" fn wasm_renderGeometry(texture: u32, index_ptr: [*]const u8, index_len: usize, vertex_ptr: [*]const u8, vertex_len: usize, sizeof_vertex: u8, offset_pos: u8, offset_col: u8, offset_uv: u8, clip: u8, x: i32, y: i32, w: i32, h: i32) void;
 
     pub extern "dvui" fn wasm_cursor(name: [*]const u8, name_len: usize) void;
@@ -78,6 +79,7 @@ pub const wasm = if (!builtin.is_test) struct {
     pub extern "dvui" fn wasm_prefers_reduced_motion() u8;
     pub extern "dvui" fn wasm_download_data(name_ptr: [*]const u8, name_len: usize, data_ptr: [*]const u8, data_len: usize) void;
     pub extern "dvui" fn wasm_clipboardTextSet(ptr: [*]const u8, len: usize) void;
+    pub extern "dvui" fn wasm_clipboardPasteRequest() void;
 
     // NOTE: bool in extern becomes 0 and 1 in js, which is falsy and truthy respectively
     pub extern "dvui" fn wasm_open_file_picker(id: u64, accept_ptr: [*]const u8, accept_len: usize, multiple: bool) void;
@@ -153,6 +155,9 @@ pub const wasm = if (!builtin.is_test) struct {
     pub fn wasm_textureRead(_: u32, _: [*]u8, _: u32, _: u32) void {}
     pub fn wasm_renderTarget(_: u32) void {}
     pub fn wasm_textureDestroy(_: u32) void {}
+    pub fn wasm_textureLost(_: u32) u8 {
+        return 0;
+    }
     pub fn wasm_renderGeometry(_: u32, _: [*]const u8, _: usize, _: [*]const u8, _: usize, _: u8, _: u8, _: u8, _: u8, _: u8, _: i32, _: i32, _: i32, _: i32) void {}
 
     pub fn wasm_cursor(_: [*]const u8, _: usize) void {}
@@ -166,6 +171,7 @@ pub const wasm = if (!builtin.is_test) struct {
     }
     pub fn wasm_download_data(_: [*]const u8, _: usize, _: [*]const u8, _: usize) void {}
     pub fn wasm_clipboardTextSet(_: [*]const u8, _: usize) void {}
+    pub fn wasm_clipboardPasteRequest() void {}
 
     pub fn wasm_open_file_picker(_: u64, _: [*]const u8, _: usize, _: bool) void {}
     pub fn wasm_get_number_of_files_available(_: u64) usize {
@@ -709,11 +715,15 @@ fn flushBatch() void {
     );
 }
 
-pub fn textureCreate(_: *WebBackend, pixels: [*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
-    if (options.format != .rgba_32) {
-        log.err("textureCreate currently only supports pixel format .rgba_32", .{});
+pub fn textureCreate(_: *WebBackend, maybe_pixels: ?[*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
+    if (options.format != .rgba_32 or options.resolveColorSpace() != .srgb) {
+        log.err("textureCreate currently only supports pixel format .rgba_32 with color space .srgb", .{});
         return dvui.Backend.TextureError.TextureCreate;
     }
+    const pixels = maybe_pixels orelse {
+        log.err("textureCreate currently requires `maybe_pixels != null`", .{});
+        return dvui.Backend.TextureError.TextureCreate;
+    };
 
     const wasm_interp: u8 = switch (options.interpolation) {
         .nearest => 0,
@@ -730,11 +740,12 @@ pub fn textureCreate(_: *WebBackend, pixels: [*]const u8, options: dvui.Texture.
     };
 
     const id = wasm.wasm_textureCreate(pixels, options.width, options.height, wasm_interp, wasm_wrap_u, wasm_wrap_v);
-    return dvui.Texture{
+    return .{
         .ptr = @ptrFromInt(id),
         .width = options.width,
         .height = options.height,
         .format = options.format,
+        .color_space = options.resolveColorSpace(),
         .interpolation = options.interpolation,
         .wrap_u = options.wrap_u,
         .wrap_v = options.wrap_v,
@@ -756,8 +767,8 @@ pub fn textureUpdateSubRect(_: *WebBackend, texture: dvui.Texture, pixels: [*]co
 }
 
 pub fn textureCreateTarget(_: *WebBackend, options: dvui.Texture.CreateOptions) !dvui.TextureTarget {
-    if (options.format != .rgba_32) {
-        log.err("textureCreateTarget currently only supports pixel format .rgba_32", .{});
+    if (options.format != .rgba_32 or options.resolveColorSpace() != .srgb) {
+        log.err("textureCreateTarget currently only supports pixel format .rgba_32 with color space .srgb", .{});
         return dvui.Backend.TextureError.TextureCreate;
     }
 
@@ -776,11 +787,12 @@ pub fn textureCreateTarget(_: *WebBackend, options: dvui.Texture.CreateOptions) 
     };
 
     const id = wasm.wasm_textureCreateTarget(options.width, options.height, wasm_interp, wasm_wrap_u, wasm_wrap_v);
-    return dvui.TextureTarget{
+    return .{
         .ptr = @ptrFromInt(id),
         .width = options.width,
         .height = options.height,
         .format = options.format,
+        .color_space = options.resolveColorSpace(),
         .interpolation = options.interpolation,
         .wrap_u = options.wrap_u,
         .wrap_v = options.wrap_v,
@@ -826,6 +838,16 @@ pub fn textureDestroyTarget(_: *WebBackend, texture: dvui.Texture.Target) void {
     wasm.wasm_textureDestroy(@intCast(@intFromPtr(texture.ptr)));
 }
 
+pub fn textureLost(_: *WebBackend, texture: dvui.Texture) bool {
+    if (wasm.wasm_textureLost(@intCast(@intFromPtr(texture.ptr))) == 1) return true;
+    return false;
+}
+
+pub fn textureLostTarget(_: *WebBackend, texture: dvui.TextureTarget) bool {
+    if (wasm.wasm_textureLost(@intCast(@intFromPtr(texture.ptr))) == 1) return true;
+    return false;
+}
+
 pub fn textInputRect(_: *WebBackend, rect: ?dvui.Rect.Natural) void {
     if (rect) |r| {
         wasm.wasm_text_input(r.x, r.y, r.w, r.h);
@@ -834,23 +856,12 @@ pub fn textInputRect(_: *WebBackend, rect: ?dvui.Rect.Natural) void {
     }
 }
 
-pub fn clipboardText(_: *WebBackend) ![]const u8 {
-    // Current strategy is to return nothing:
-    // - let the browser continue with the paste operation
-    // - puts the text into the hidden_input
-    // - fires the "beforeinput" event
-    // - we see as normal text input
-    //
-    // Problem is that we can't initiate a paste, so our touch popup menu paste
-    // will do nothing.  I think this could be fixed in the future once
-    // browsers are all implementing the navigator.Clipboard.readText()
-    // function.
-    return "";
+pub fn clipboardPasteRequest(_: *WebBackend) !void {
+    wasm.wasm_clipboardPasteRequest();
 }
 
 pub fn clipboardTextSet(_: *WebBackend, text: []const u8) !void {
     wasm.wasm_clipboardTextSet(text.ptr, text.len);
-    return;
 }
 
 pub fn openURL(self: *WebBackend, url: []const u8, new_window: bool) !void {

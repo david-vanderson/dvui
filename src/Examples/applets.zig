@@ -12,7 +12,7 @@ pub fn applets() void {
     if (tabs.addTabLabel(active_tab.* == 1, "drawing", .{})) {
         active_tab.* = 1;
     }
-    if (tabs.addTabLabel(active_tab.* == 2, "texture", .{})) {
+    if (tabs.addTabLabel(active_tab.* == 2, "texture drawing", .{})) {
         active_tab.* = 2;
     }
     if (tabs.addTabLabel(active_tab.* == 3, "sub rect", .{})) {
@@ -24,16 +24,20 @@ pub fn applets() void {
     if (tabs.addTabLabel(active_tab.* == 5, "blur", .{})) {
         active_tab.* = 5;
     }
+    if (tabs.addTabLabel(active_tab.* == 6, "pixel formats", .{})) {
+        active_tab.* = 6;
+    }
 
     tabs.deinit();
 
     switch (active_tab.*) {
         0 => calculator(),
         1 => draw(),
-        2 => texture(),
+        2 => textureDraw(),
         3 => textureSubRect(),
         4 => uvRect(),
         5 => blur(),
+        6 => pixelFormats(),
         else => {},
     }
 }
@@ -239,9 +243,10 @@ pub fn draw() void {
     }
 
     for (points.items) |p| {
-        dvui.Path.stroke(.{ .points = &.{rs.pointToPhysical(p)} }, .{
+        dvui.Path.stroke(&.{.{ .start = rs.pointToPhysical(p) }}, .{
             .color = .{ .color = .{ .b = 120, .g = 12, .r = 212 } },
-            .thickness = 5 * rs.s,
+            .thickness = 10 * rs.s,
+            .endcap_style = .round,
         });
     }
 
@@ -254,7 +259,7 @@ pub fn appletTargetDestroy(ptr: *anyopaque) void {
     tt.destroyLater();
 }
 
-pub fn texture() void {
+pub fn textureDraw() void {
     dvui.label(@src(), "Accumulates points into a target texture.", .{}, .{});
 
     var vbox = dvui.box(@src(), .{}, .{});
@@ -292,7 +297,7 @@ pub fn texture() void {
     };
 
     if (clear) tex.clear();
-    if (destroy) {
+    if (destroy or tex.lost()) {
         // only need to dataRemove because that will run our deinit func appletTargetDestroy()
         dvui.dataRemove(null, hbox.data().id, "tex");
     }
@@ -322,7 +327,7 @@ pub fn texture() void {
                             if (m.action == .release) {
                                 dvui.captureMouse(null, e.num);
                             } else {
-                                dvui.Path.stroke(.{ .points = &.{e.evt.mouse.p} }, .{ .thickness = 5 * scale, .color = .red });
+                                dvui.Path.stroke(&.{.{ .start = e.evt.mouse.p }}, .{ .thickness = 10 * scale, .color = .red, .endcap_style = .round });
                                 dvui.refresh(null, @src(), input.data().id);
                             }
                         }
@@ -395,6 +400,8 @@ pub fn textureSubRect() void {
         dvui.dataSetDeinitFunction(null, uniqueId, "tex", &appletTextureDestroy);
         break :blk dvui.dataGetPtr(null, uniqueId, "tex", dvui.Texture).?;
     };
+
+    if (tex.lost()) dvui.dataRemove(null, uniqueId, "tex");
 
     {
         var hbox = dvui.box(@src(), .{ .dir = .horizontal }, .{});
@@ -491,7 +498,7 @@ pub fn uvRect() void {
         break :blk dvui.dataGetPtr(null, uniqueId, "texture", dvui.Texture).?;
     };
 
-    if (wrapu.* != tex.wrap_u or wrapv.* != tex.wrap_v) {
+    if (tex.lost() or wrapu.* != tex.wrap_u or wrapv.* != tex.wrap_v) {
         dvui.Texture.destroyLater(tex.*);
         tex.* = dvui.Texture.create(pixels, .{ .width = 2, .height = 2, .interpolation = .nearest, .wrap_u = wrapu.*, .wrap_v = wrapv.* }) catch @panic("couldn't make texture");
     }
@@ -604,6 +611,323 @@ pub fn blur() void {
         defer fw.deinit();
         backdrop.draw();
         dvui.label(@src(), "backdrop-filter: blur()", .{}, .{ .color_text = .white, .gravity_x = 0.5, .gravity_y = 0.5 });
+    }
+}
+
+/// Showcase for different texture pixel formats
+pub fn pixelFormats() void {
+    dvui.label(@src(), "Shows the same 2x2 image via several different texture formats.", .{}, .{});
+
+    var vbox = dvui.box(@src(), .{}, .{ .gravity_x = 0.5 });
+    defer vbox.deinit();
+
+    {
+        const hbox = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 0.5 });
+        defer hbox.deinit();
+        drawOnePixelFormat("RGBA32", .rgba_32, 2, 2, &.{
+            .{ .stride = 8, .pixels = &.{
+                    255, 0,   0,   255,
+                    0,   255, 0,   255,
+                    0,   0,   255, 255,
+                    255, 255, 255, 255,
+            } },
+        });
+        drawOnePixelFormat("ARGB32", .argb_32, 2, 2, &.{
+            .{ .stride = 8, .pixels = &.{
+                    255, 255, 0,   0,
+                    255, 0,   255, 0,
+                    255, 0,   0,   255,
+                    255, 255, 255, 255,
+            } },
+        });
+        drawOnePixelFormat("BGRA32", .bgra_32, 2, 2, &.{
+            .{ .stride = 8, .pixels = &.{
+                    0,   0,   255, 255,
+                    0,   255, 0,   255,
+                    255, 0,   0,   255,
+                    255, 255, 255, 255,
+            } },
+        });
+        drawOnePixelFormat("ABGR32", .abgr_32, 2, 2, &.{
+            .{ .stride = 8, .pixels = &.{
+                    255, 0,   0,   255,
+                    255, 0,   255, 0,
+                    255, 255, 0,   0,
+                    255, 255, 255, 255,
+            } },
+        });
+    }
+
+    {
+        const hbox = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 0.5 });
+        defer hbox.deinit();
+        drawOnePixelFormat("RGBX32", .rgbx_32, 2, 2, &.{
+            .{ .stride = 8, .pixels = &.{
+                    255, 0,   0,   0,
+                    0,   255, 0,   0,
+                    0,   0,   255, 0,
+                    255, 255, 255, 0,
+            } },
+        });
+        drawOnePixelFormat("XRGB32", .xrgb_32, 2, 2, &.{
+            .{ .stride = 8, .pixels = &.{
+                    0, 255, 0,   0,
+                    0, 0,   255, 0,
+                    0, 0,   0,   255,
+                    0, 255, 255, 255,
+            } },
+        });
+        drawOnePixelFormat("BGRX32", .bgrx_32, 2, 2, &.{
+            .{ .stride = 8, .pixels = &.{
+                    0,   0,   255, 0,
+                    0,   255, 0,   0,
+                    255, 0,   0,   0,
+                    255, 255, 255, 0,
+            } },
+        });
+        drawOnePixelFormat("XBGR32", .xbgr_32, 2, 2, &.{
+            .{ .stride = 8, .pixels = &.{
+                    0, 0,   0,   255,
+                    0, 0,   255, 0,
+                    0, 255, 0,   0,
+                    0, 255, 255, 255,
+            } },
+        });
+    }
+
+    {
+        const hbox = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 0.5 });
+        defer hbox.deinit();
+        drawOnePixelFormat("RGB24", .rgb_24, 2, 2, &.{
+            .{ .stride = 6, .pixels = &.{
+                255, 0,   0,
+                0,   255, 0,
+                0,   0,   255,
+                255, 255, 255,
+            } },
+        });
+        drawOnePixelFormat("BGR24", .bgr_24, 2, 2, &.{
+            .{ .stride = 6, .pixels = &.{
+                0,   0,   255,
+                0,   255, 0,
+                255, 0,   0,
+                255, 255, 255,
+            } },
+        });
+    }
+
+    {
+        const hbox = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 0.5 });
+        defer hbox.deinit();
+        // YUV420P is 4x4 so that we can have 4 quadrants despite chroma subsampling.
+        drawOnePixelFormat("YUV420P", .yuv420p, 4, 4, &.{
+            .{ .stride = 4, .pixels = &.{
+                81, 81, 143, 143,
+                81, 81, 143, 143,
+                40, 40, 235, 235,
+                40, 40, 235, 235,
+            } },
+            .{ .stride = 2, .pixels = &.{
+                89,  53,
+                240, 128,
+            } },
+            .{ .stride = 2, .pixels = &.{
+                240, 34,
+                109, 128,
+            } },
+        });
+        // YUV422P is 4x2 so that we can have 4 quadrants despite chroma subsampling.
+        drawOnePixelFormat("YUV422P", .yuv422p, 4, 2, &.{
+            .{ .stride = 4, .pixels = &.{
+                81, 81, 143, 143,
+                40, 40, 235, 235,
+            } },
+            .{ .stride = 2, .pixels = &.{
+                89,  53,
+                240, 128,
+            } },
+            .{ .stride = 2, .pixels = &.{
+                240, 34,
+                109, 128,
+            } },
+        });
+        // YUV444P is not subsampled so we can use a 2x2 texture.
+        drawOnePixelFormat("YUV444P", .yuv444p, 2, 2, &.{
+            .{ .stride = 2, .pixels = &.{
+                81, 143,
+                40, 235,
+            } },
+            .{ .stride = 2, .pixels = &.{
+                89,  53,
+                240, 128,
+            } },
+            .{ .stride = 2, .pixels = &.{
+                240, 34,
+                109, 128,
+            } },
+        });
+    }
+
+    {
+        const hbox = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 0.5 });
+        defer hbox.deinit();
+        // The YUYV formats are 4:2:2 subsampled, so we make them 4x2 instead of 2x2.
+        drawOnePixelFormat("YUYV422", .yuyv422, 4, 2, &.{
+            .{ .stride = 8, .pixels = &.{
+                81,  89,  81,  240,
+                143, 53,  143, 34,
+                40,  240, 40,  109,
+                235, 128, 235, 128,
+            } },
+        });
+        drawOnePixelFormat("YVYU422", .yvyu422, 4, 2, &.{
+            .{ .stride = 8, .pixels = &.{
+                81,  240, 81,  89,
+                143, 34,  143, 53,
+                40,  109, 40,  240,
+                235, 128, 235, 128,
+            } },
+        });
+        drawOnePixelFormat("UYVY422", .uyvy422, 4, 2, &.{
+            .{ .stride = 8, .pixels = &.{
+                89,  81,  240, 81,
+                53,  143, 34,  143,
+                240, 40,  109, 40,
+                128, 235, 128, 235,
+            } },
+        });
+        drawOnePixelFormat("VYUY422", .vyuy422, 4, 2, &.{
+            .{ .stride = 4, .pixels = &.{
+                240, 81,  89,  81,
+                34,  143, 53,  143,
+                109, 40,  240, 40,
+                128, 235, 128, 235,
+            } },
+        });
+    }
+
+    {
+        const hbox = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 0.5 });
+        defer hbox.deinit();
+        // The NV formats are 4:2:0 subsampled, so we make them 4x4 instead of 2x2.
+        drawOnePixelFormat("NV12", .nv12, 4, 4, &.{
+            .{ .stride = 4, .pixels = &.{
+                81, 81, 143, 143,
+                81, 81, 143, 143,
+                40, 40, 235, 235,
+                40, 40, 235, 235,
+            } },
+            .{ .stride = 4, .pixels = &.{
+                89,  240, 53,  34,
+                240, 109, 128, 128,
+            } },
+        });
+        drawOnePixelFormat("NV21", .nv21, 4, 4, &.{
+            .{ .stride = 4, .pixels = &.{
+                81, 81, 143, 143,
+                81, 81, 143, 143,
+                40, 40, 235, 235,
+                40, 40, 235, 235,
+            } },
+            .{ .stride = 4, .pixels = &.{
+                240, 89,  34,  53,
+                109, 240, 128, 128,
+            } },
+        });
+    }
+}
+fn drawOnePixelFormat(
+    name: []const u8,
+    pixel_format: dvui.enums.TexturePixelFormat,
+    width: u32,
+    height: u32,
+    planes: []const dvui.Texture.PlaneUpdate,
+) void {
+    const id_extra: u32 = @truncate(std.hash.Wyhash.hash(0, name));
+    const unique_id = dvui.parentGet().extendId(@src(), id_extra);
+    const TextureOrError = union(enum) {
+        texture: dvui.Texture,
+        create_err: []const u8,
+        update_err: []const u8,
+        fn destroy(ptr: *anyopaque) void {
+            const texture_or_error: *@This() = @ptrCast(@alignCast(ptr));
+            switch (texture_or_error.*) {
+                .texture => |texture| texture.destroyLater(),
+                .create_err, .update_err => {},
+            }
+        }
+    };
+    const maybe_texture: TextureOrError = maybe_texture: {
+        if (dvui.dataGet(null, unique_id, "texture", TextureOrError)) |maybe_texture| {
+            break :maybe_texture maybe_texture;
+        }
+        const maybe_texture: TextureOrError = new: {
+            var texture = dvui.Texture.create(null, .{
+                .width = width,
+                .height = height,
+                .format = pixel_format,
+                .interpolation = .nearest,
+            }) catch |err| {
+                break :new .{ .create_err = @errorName(err) };
+            };
+            texture.updatePlanar(planes) catch |err| {
+                texture.destroyLater();
+                break :new .{ .update_err = @errorName(err) };
+            };
+            break :new .{ .texture = texture };
+        };
+        dvui.dataSet(null, unique_id, "texture", maybe_texture);
+        dvui.dataSetDeinitFunction(null, unique_id, "texture", &TextureOrError.destroy);
+        break :maybe_texture maybe_texture;
+    };
+
+    const box = dvui.box(@src(), .{}, .{
+        .id_extra = id_extra,
+        .margin = .all(5),
+        .padding = .all(5),
+        .color_fill = .silver,
+        .background = true,
+    });
+    defer box.deinit();
+
+    dvui.labelNoFmt(@src(), name, .{}, .{
+        .id_extra = id_extra,
+        .gravity_x = 0.5,
+        .padding = .{ .h = 2 },
+    });
+
+    const tex_box = dvui.box(@src(), .{}, .{
+        .id_extra = id_extra,
+        .min_size_content = .all(80),
+        .gravity_x = 0.5,
+    });
+    defer tex_box.deinit();
+
+    const err_text_options: dvui.Options = .{
+        .gravity_x = 0.5,
+        .color_text = .red,
+        .padding = .all(1),
+    };
+
+    switch (maybe_texture) {
+        .texture => |texture| dvui.renderTexture(
+            texture,
+            tex_box.data().contentRectScale(),
+            .{},
+        ) catch |err| {
+            dvui.label(@src(), "render error:", .{}, err_text_options);
+            dvui.label(@src(), "{t}", .{err}, err_text_options);
+        },
+
+        .create_err => |err_str| {
+            dvui.label(@src(), "create error:", .{}, err_text_options);
+            dvui.label(@src(), "{s}", .{err_str}, err_text_options);
+        },
+
+        .update_err => |err_str| {
+            dvui.label(@src(), "update error:", .{}, err_text_options);
+            dvui.label(@src(), "{s}", .{err_str}, err_text_options);
+        },
     }
 }
 

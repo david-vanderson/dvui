@@ -173,7 +173,7 @@ pub const Entry = struct {
                     .name = fname,
                     .scaleFactor = 1.0, // not used with freetype
                     .height = fascent - descent,
-                    .ascent = @trunc(fascent), // cheat ascent a bit, must be an integer
+                    .ascent = @ceil(fascent), // must be an integer
                     .em_height = undefined, // below
                     .glyph_info_ascii = undefined,
                 };
@@ -226,7 +226,7 @@ pub const Entry = struct {
             entry.scaleFactor = @max(min_pixel_size, @floor(font.size)) / M.h;
             const ascender = entry.scaleFactor * @as(f32, @floatFromInt(face_ascent));
             const descender = entry.scaleFactor * @as(f32, @floatFromInt(face_descent));
-            entry.ascent = @trunc(ascender); // cheat the ascent a bit, must be integer
+            entry.ascent = @ceil(ascender); // must be integer
             entry.height = ascender - descender;
             entry.em_height = entry.scaleFactor * M.h;
             entry.embolden = embolden;
@@ -289,7 +289,11 @@ pub const Entry = struct {
     /// This needs to be called before rendering of glyphs as the uv coordinates
     /// of the glyphs will not be correct if the atlas needs to be generated.
     pub fn getTextureAtlas(self: *Entry, gpa: std.mem.Allocator, backend: Backend) Backend.TextureError!Texture {
-        if (self.texture_atlas_cache) |tex| return tex;
+        if (self.texture_atlas_cache) |tex| {
+            if (!tex.lost()) return tex;
+
+            self.texture_atlas_cache = null;
+        }
 
         // number of extra pixels to add on each side of each glyph
         const pad = 1;
@@ -434,7 +438,12 @@ pub const Entry = struct {
             }
         }
 
-        self.texture_atlas_cache = try backend.textureCreate(@ptrCast(pixels.ptr), .{ .width = @trunc(s.w), .height = @trunc(s.h) });
+        self.texture_atlas_cache = try backend.textureCreate(@ptrCast(pixels.ptr), .{
+            .width = @trunc(s.w),
+            .height = @trunc(s.h),
+            .format = .rgba_32,
+            .color_space = .srgb,
+        });
         return self.texture_atlas_cache.?;
     }
 
@@ -547,17 +556,17 @@ pub const Entry = struct {
         gpa: std.mem.Allocator,
         text: []const u8,
         opts: Font.TextSizeOptions,
-    ) std.mem.Allocator.Error!Size {
+        letter_spacing: f32,
+    ) std.mem.Allocator.Error!dvui.Font.TextSize {
         const mwidth = opts.max_width orelse dvui.max_float_safe;
 
         const snap = dvui.snapToPixels();
         var x: f32 = 0;
         var minx: f32 = 0;
         var maxx: f32 = 0;
+        var maxadv: f32 = 0;
         var miny: f32 = 0;
         var maxy: f32 = self.height;
-        var tw: f32 = 0;
-        var th: f32 = self.height;
 
         var ei: usize = 0;
         var nearest_break: bool = false;
@@ -611,23 +620,18 @@ pub const Entry = struct {
             i += cplen;
             last_codepoint = codepoint;
 
-            const adv = if (snap) @round(gi.advance) else gi.advance;
+            const raw_adv = if (i == text.len - 1) gi.advance else gi.advance + letter_spacing * self.em_height;
+            const adv = if (snap) @round(raw_adv) else raw_adv;
 
-            minx = @min(minx, x + gi.leftBearing);
-            maxx = @max(maxx, x + gi.leftBearing + gi.w);
-            maxx = @max(maxx, x + adv);
-
-            miny = @min(miny, self.ascent - gi.topBearing);
-            maxy = @max(maxy, self.ascent - gi.topBearing + gi.h);
-
-            if ((maxx - minx) > mwidth) {
+            // check if we want to include this glyph before updating stats
+            if ((x + adv) > mwidth) {
                 switch (opts.end_metric) {
                     .before => break, // went too far
                     .nearest => {
-                        if ((maxx - minx) - mwidth >= mwidth - tw) {
-                            break; // current one is closest
+                        if ((x + adv) - mwidth >= mwidth - x) {
+                            break; // last glyph is closest
                         } else {
-                            // get the next glyph and then break
+                            // get the current glyph and then break
                             nearest_break = true;
                         }
                     },
@@ -635,17 +639,19 @@ pub const Entry = struct {
             }
 
             // record that we processed this codepoint
-            ei += cplen;
+            minx = @min(minx, x + gi.leftBearing);
+            maxx = @max(maxx, x + gi.leftBearing + gi.w);
+            maxadv = @max(maxadv, x + adv);
+            maxx = @max(maxx, x + adv);
 
-            // update space taken by glyph
-            tw = maxx - minx;
-            th = maxy - miny;
+            miny = @min(miny, self.ascent - gi.topBearing);
+            maxy = @max(maxy, self.ascent - gi.topBearing + gi.h);
+
+            ei += cplen;
             x += adv;
 
             if (nearest_break) break;
         }
-
-        // TODO: xstart and ystart
 
         if (opts.end_idx) |endout| {
             endout.* = ei;
@@ -662,6 +668,14 @@ pub const Entry = struct {
         }
 
         //std.debug.print("textSizeRaw size {d} for \"{s}\" {d}x{d} {d}\n", .{ self.size, text, tw, th, ei });
-        return Size{ .w = tw, .h = th };
+        return .{
+            .size = .{ .w = maxadv, .h = self.height },
+            .bleed = .{
+                .x = -minx,
+                .y = -miny,
+                .w = maxx - maxadv,
+                .h = maxy - self.height,
+            },
+        };
     }
 };

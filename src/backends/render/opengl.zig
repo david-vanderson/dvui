@@ -219,8 +219,17 @@ pub fn drawClippedTriangles(self: *@This(), physical_size: dvui.Size.Physical, m
     }
 }
 
-pub fn textureCreate(_: *@This(), pixels: [*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
-    return .{ .ptr = @ptrFromInt(try createTexture(pixels, options)), .width = options.width, .height = options.height, .format = options.format, .interpolation = options.interpolation, .wrap_u = options.wrap_u, .wrap_v = options.wrap_v };
+pub fn textureCreate(_: *@This(), maybe_pixels: ?[*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
+    return .{
+        .ptr = @ptrFromInt(try createTexture(maybe_pixels, options)),
+        .width = options.width,
+        .height = options.height,
+        .format = options.format,
+        .color_space = options.resolveColorSpace(),
+        .interpolation = options.interpolation,
+        .wrap_u = options.wrap_u,
+        .wrap_v = options.wrap_v,
+    };
 }
 
 pub fn textureUpdate(_: *@This(), texture: dvui.Texture, pixels: [*]const u8) !void {
@@ -252,7 +261,16 @@ pub fn textureCreateTarget(self: *@This(), options: dvui.Texture.CreateOptions) 
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, 0);
 
-    return .{ .ptr = @ptrFromInt(texture), .width = options.width, .height = options.height, .format = options.format, .interpolation = options.interpolation, .wrap_u = options.wrap_u, .wrap_v = options.wrap_v };
+    return .{
+        .ptr = @ptrFromInt(texture),
+        .width = options.width,
+        .height = options.height,
+        .format = options.format,
+        .color_space = options.resolveColorSpace(),
+        .interpolation = options.interpolation,
+        .wrap_u = options.wrap_u,
+        .wrap_v = options.wrap_v,
+    };
 }
 
 pub fn textureReadTarget(_: *@This(), texture: dvui.TextureTarget, pixels_out: [*]u8) !void {
@@ -295,7 +313,7 @@ pub fn renderTarget(self: *@This(), maybe_texture: ?dvui.TextureTarget) !void {
 }
 
 fn createTexture(pixels: ?[*]const u8, options: dvui.Texture.CreateOptions) !u32 {
-    if (options.format != .rgba_32) {
+    if (options.format != .rgba_32 or options.resolveColorSpace() != .srgb) {
         log.err("unsupported texture format", .{});
         return dvui.Backend.TextureError.TextureCreate;
     }

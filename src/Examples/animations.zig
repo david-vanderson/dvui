@@ -85,7 +85,7 @@ pub fn animations() void {
             defer win.deinit();
 
             var keep_open = true;
-            win.dragAreaSet(dvui.windowHeader("Animating Window (center)", "", &keep_open));
+            win.dragAreaSet(dvui.windowHeader(.{ .title = "Animating Window (center)", .open_flag = &keep_open }));
             if (!keep_open) {
                 animating_window_closing = true;
             }
@@ -182,7 +182,15 @@ pub fn animations() void {
 
     if (dvui.expander(@src(), "Spinner", .{}, .{ .expand = .horizontal })) {
         dvui.labelNoFmt(@src(), "Spinner maxes out frame rate", .{}, .{});
-        dvui.spinner(@src(), .{ .color_text = .{ .color = .{ .r = 100, .g = 200, .b = 100 } } });
+        const uniqId = dvui.parentGet().extendId(@src(), 0);
+        const spin_time = dvui.dataGetPtrDefault(null, uniqId, "spin_time", f32, 3.0);
+        _ = dvui.sliderEntry(
+            @src(),
+            "Duration {d:0.1}s",
+            .{ .value = spin_time, .min = 0, .interval = 0.1, .max = 10 },
+            .{ .min_size_content = .{ .w = 180 } },
+        );
+        dvui.spinner(@src(), .{ .duration = spin_time.* }, .{ .color_text = .{ .color = .{ .r = 100, .g = 200, .b = 100 } } });
     }
 
     if (dvui.expander(@src(), "Clock", .{}, .{ .expand = .horizontal })) {
@@ -349,7 +357,7 @@ const AnimatingDialog = struct {
         var closing: bool = false;
 
         var header_openflag = true;
-        win.dragAreaSet(dvui.windowHeader(title, "", &header_openflag));
+        win.dragAreaSet(dvui.windowHeader(.{ .title = title, .open_flag = &header_openflag }));
         if (!header_openflag) {
             closing = true;
             dvui.dataSet(null, id, "response", enums.DialogResponse.cancel);

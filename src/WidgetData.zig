@@ -15,6 +15,11 @@ pub const InitOptions = struct {
     // if true, don't send our rect through our parent because we aren't located inside our parent
     subwindow: bool = false,
     scroll_when_focused: bool = true,
+
+    /// Use in rare case where the same widget might move between different
+    /// parents on different frames.  Reorderable uses this when transitioning
+    /// to floating and back.
+    id_override: ?dvui.Id = null,
 };
 
 id: Id,
@@ -29,7 +34,7 @@ ak_node: if (dvui.accesskit_enabled) ?*dvui.AccessKit.Node else void = if (dvui.
 
 pub fn init(src: std.builtin.SourceLocation, init_options: InitOptions, opts: Options) WidgetData {
     const parent = dvui.parentGet();
-    const id = parent.extendId(src, opts.idExtra());
+    const id = init_options.id_override orelse parent.extendId(src, opts.idExtra());
 
     var options = if (dvui.debug.options_override.get(id)) |val| val.@"0" else opts;
     if (options.corners) |*corners| corners.* = corners.finalize(options.theme);
@@ -123,6 +128,7 @@ pub fn register(self: *WidgetData) void {
     const focused_widget_id = dvui.focusedWidgetId();
     if (self.id == focused_widget_id) {
         cw.last_focused_id_this_frame = self.id;
+        cw.focused_widget_rect = .{ .id = self.id, .rect = self.borderRectScale().r };
 
         if (cw.scroll_to_focused) {
             cw.scroll_to_focused = false;
@@ -276,11 +282,18 @@ pub fn borderAndBackground(self: *const WidgetData, opts: struct {
 }
 
 pub fn focusBorder(self: *const WidgetData) void {
+    if (dvui.focusVisible()) self.focusBorderAlways();
+}
+
+/// Draws the focus ring however the focus came, also after a click.
+/// Use this only for text-entry widgets.
+pub fn focusBorderAlways(self: *const WidgetData) void {
     if (self.visible()) {
         const rs = self.borderRectScale();
         const thick = 2 * rs.s;
+        const t = dvui.stateFade(self.id, "_focus_fade", true, dvui.hover_fade_secs);
 
-        rs.r.stroke(self.options.cornersGet().scale(rs.s, CornerRect.Physical), .{ .thickness = thick, .color = .{ .color = self.options.themeGet().focus }, .after = true });
+        rs.r.stroke(self.options.cornersGet().scale(rs.s, CornerRect.Physical), .{ .thickness = thick, .color = .{ .color = self.options.themeGet().focus.opacity(t) }, .after = true });
     }
 }
 

@@ -23,6 +23,10 @@ cursor_last: dvui.enums.Cursor = .arrow,
 
 manage_backend_tracking: dvui.Backend.Common.TrackManageBackend = .{},
 
+// for paste, these protected by mutex
+paste_ready: ?[]const u8 = null,
+gpa: ?std.mem.Allocator = null,
+
 pub fn backend(self: *@This(), renderer: *dvui.render_backend) dvui.Backend {
     return .init(self, renderer);
 }
@@ -68,6 +72,14 @@ pub fn sleep(self: *@This(), ns: u64) void {
 pub fn begin(self: *@This(), arena: std.mem.Allocator) !void {
     self.arena = arena;
     self.manage_backend_tracking.reset_begin();
+
+    self.gpa = dvui.currentWindow().gpa;
+
+    if (self.paste_ready) |p| {
+        defer self.paste_ready = null;
+        defer self.gpa.?.free(p);
+        _ = try dvui.currentWindow().addEventText(.{ .text = self.arena.dupe(u8, p) catch "Paste Error" });
+    }
 }
 
 pub fn end(_: *@This()) !void {}
@@ -84,12 +96,25 @@ pub fn contentScale(self: *@This()) f32 {
     return if (self.size_natural.w == self.size_physical.w) self.scale else 1;
 }
 
-pub fn clipboardText(self: *@This()) ![]const u8 {
-    _ = self; // autofix
-    const msg = "Clipboard paste with wio backend is currently disabled, see https://github.com/david-vanderson/dvui/issues/949";
-    dvui.log.warn(msg, .{});
-    return msg;
-    // return self.window.getClipboardText(self.arena) orelse "";
+fn pasteCallback(data: ?*anyopaque, text: []const u8) void {
+    const self: *@This() = @ptrCast(@alignCast(data.?));
+
+    if (self.paste_ready) |p| {
+        // multiple callbacks before a frame?
+        self.gpa.?.free(p);
+        self.paste_ready = null;
+    }
+
+    if (self.gpa) |g| {
+        self.paste_ready = g.dupe(u8, text) catch null;
+    }
+}
+
+pub fn clipboardPasteRequest(self: *@This()) !void {
+    self.window.getClipboardText(.{
+        .function = &pasteCallback,
+        .data = self,
+    });
 }
 
 pub fn clipboardTextSet(self: *@This(), text: []const u8) !void {
@@ -209,31 +234,21 @@ pub fn addEvent(self: *@This(), win: *dvui.Window, event: wio.Event) !bool {
             const len = try std.unicode.utf8Encode(char, &utf8);
             return try win.addEventText(.{ .text = utf8[0..len] });
         },
-        .button_press, .button_release => |button| {
-            const maybe_mouse: ?dvui.enums.Button = switch (button) {
-                .mouse_left => .left,
-                .mouse_right => .right,
-                .mouse_middle => .middle,
-                .mouse_back => .four,
-                .mouse_forward => .five,
-                else => null,
-            };
-
-            if (maybe_mouse) |mouse| {
-                return try win.addEventMouseButton(mouse, if (event == .button_press) .press else .release);
-            }
-
-            return try win.addEventKey(.{
-                .code = buttonToDvuiKey(button),
-                .action = if (event == .button_press) .down else .up,
-                .mod = self.mod,
-            });
-        },
-        .button_repeat => |button| return try win.addEventKey(.{
-            .code = buttonToDvuiKey(button),
-            .action = .repeat,
+        .key_press, .key_repeat, .key_release => |key| return try win.addEventKey(.{
+            .code = wioKeyToDvuiKey(key.logical),
+            .action = if (event == .key_press) .down else if (event == .key_repeat) .repeat else .up,
             .mod = self.mod,
         }),
+        .mouse_press, .mouse_release => |button| return try win.addEventMouseButton(
+            switch (button) {
+                .left => .left,
+                .right => .right,
+                .middle => .middle,
+                .back => .four,
+                .forward => .five,
+            },
+            if (event == .mouse_press) .press else .release,
+        ),
         .mouse => |mouse| {
             const x: f32 = mouse.x;
             const y: f32 = mouse.y;
@@ -377,9 +392,8 @@ fn touchIdToDvuiButton(id: u8) ?dvui.enums.Button {
     };
 }
 
-fn buttonToDvuiKey(button: wio.Button) dvui.enums.Key {
+fn wioKeyToDvuiKey(button: wio.Key) dvui.enums.Key {
     return switch (button) {
-        .mouse_left, .mouse_right, .mouse_middle, .mouse_back, .mouse_forward => unreachable,
         .a => .a,
         .b => .b,
         .c => .c,
@@ -499,5 +513,6 @@ fn buttonToDvuiKey(button: wio.Button) dvui.enums.Key {
         .right_alt => .right_alt,
         .right_gui => .right_command,
         .kp_comma, .international1, .international2, .international3, .international4, .international5, .lang1, .lang2 => .unknown,
+        else => .unknown,
     };
 }

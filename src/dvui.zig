@@ -35,12 +35,11 @@ const Io = std.Io;
 /// const Backend = @import("backend");
 /// ```
 pub const backend = @import("backend");
-pub const useTvg = @import("build_options").tvg;
 pub const render_backend = @import("render_backend");
 const tvg = @import("svg2tvg");
 
 pub const math = std.math;
-pub const fnv = std.hash.Fnv1a_64;
+pub const Hasher = std.hash.Wyhash;
 
 pub const App = @import("App.zig");
 pub const Backend = @import("Backend.zig");
@@ -170,7 +169,13 @@ pub const textureDestroyLater = Texture.destroyLater;
 ///
 /// Only valid between `Window.begin`and `Window.end`.
 pub fn textureGetCached(key: Texture.Cache.Key) ?Texture {
-    return currentWindow().texture_cache.get(key);
+    if (currentWindow().texture_cache.get(key)) |t| {
+        if (t.lost()) return null;
+
+        return t;
+    }
+
+    return null;
 }
 
 /// See `Texture.Cache.add`
@@ -289,10 +294,10 @@ pub fn dragEnd(b: dvui.enums.Button) void {
 
 pub const render = @import("render.zig");
 pub const render_tvg = @import("render_tvg.zig");
-pub const earcut = @import("earcut.zig");
 pub const RenderCommand = render.RenderCommand;
 pub const RenderTarget = render.Target;
 pub const renderTarget = render.Target.setAsCurrent;
+pub const renderTargetReset = render.Target.reset;
 pub const renderTriangles = render.renderTriangles;
 pub const renderTextOptions = render.TextOptions;
 pub const renderText = render.renderText;
@@ -380,10 +385,7 @@ pub const Id = enum(u64) {
     /// is how new widgets get their id, and can be used to make a unique id without
     /// making a widget.
     pub fn extendId(start: ?Id, src: std.builtin.SourceLocation, id_extra: usize) Id {
-        var hash = fnv.init();
-        if (start) |s| {
-            hash.value = s.asU64();
-        }
+        var hash = Hasher.init(if (start) |s| s.asU64() else 0);
         hash.update(std.mem.asBytes(&src.module.ptr));
         hash.update(std.mem.asBytes(&src.file.ptr));
         hash.update(std.mem.asBytes(&src.line));
@@ -395,8 +397,7 @@ pub const Id = enum(u64) {
     /// Make a new id by combining id with a name, commonly a string key like `"value"`.
     /// This is how dvui tracks things in `dataGet`/`dataSet`, `animation`, and `timer`.
     pub fn update(id: Id, name: []const u8) Id {
-        var h = fnv.init();
-        h.value = id.asU64();
+        var h = Hasher.init(id.asU64());
         h.update(name);
         return @fromBackingInt(@intCast(h.final()));
     }
@@ -483,8 +484,13 @@ pub const FormatErrorTrace = struct {
 
     pub fn format(fet: FormatErrorTrace, writer: *std.Io.Writer) std.Io.Writer.Error!void {
         if (fet.error_trace) |ert| {
+            var terminal: std.Io.Terminal = .{
+                .writer = writer,
+                .mode = fet.terminal_mode,
+                .style = .reset,
+            };
             try writer.writeByte('\n');
-            try std.debug.writeErrorReturnTrace(ert, .{ .writer = writer, .mode = fet.terminal_mode });
+            try std.debug.writeErrorReturnTrace(ert, &terminal);
         } else {
             try writer.writeAll("null");
         }
@@ -625,9 +631,6 @@ pub fn fontCacheGet(font: Font) std.mem.Allocator.Error!*Font.Cache.Entry {
 ///
 /// Only valid between `Window.begin`and `Window.end`.
 pub fn svgToTvg(allocator: std.mem.Allocator, svg_bytes: []const u8) (std.mem.Allocator.Error || TvgError)![]const u8 {
-    if (comptime !useTvg) {
-        comptime unreachable;
-    }
     return tvg.tvg_from_svg(allocator, svg_bytes, .{}) catch |err| switch (err) {
         error.OutOfMemory => |e| return e,
         else => {
@@ -641,10 +644,6 @@ pub fn svgToTvg(allocator: std.mem.Allocator, svg_bytes: []const u8) (std.mem.Al
 ///
 /// Only valid between `Window.begin`and `Window.end`.
 pub fn iconWidth(name: []const u8, tvg_bytes: []const u8, height: f32) TvgError!f32 {
-    if (comptime !useTvg) {
-        return (Options{}).fontGet().withSize(height / 2).textSize(name).w;
-    }
-
     if (height == 0) return 0.0;
     var stream: std.Io.Reader = .fixed(tvg_bytes);
     var parser = tvg.tvg.parse(currentWindow().arena(), &stream) catch |err| {
@@ -712,6 +711,107 @@ pub fn focusWidget(id: ?Id, subwindow_id: ?Id, event_num: ?u16) void {
     currentWindow().focusWidget(id, subwindow_id, event_num);
 }
 
+/// `True` if the focus was last moved by the keyboard. `False` after a click or touch.
+/// Widgets only draw their focus ring while this is true. A widget that draws its own
+/// focus ring should check this function.
+///
+/// Text entry widgets are the exception and draw their focus ring no matter
+/// how they were focused.
+///
+/// Only valid between `Window.begin`and `Window.end`.
+pub fn focusVisible() bool {
+    return currentWindow().focus_by_keyboard;
+}
+
+/// Shows or hides the focus ring of the focused widget.
+/// It stays that way until the focus moves again or a pointer is pressed.
+/// Does not move the focus.
+///
+/// Use it when your program moves the focus in response to a key, but in a
+/// later frame than the key's, where `focusWidget` is given no event.
+///
+/// Only valid between `Window.begin`and `Window.end`.
+pub fn focusVisibleSet(visible: bool) void {
+    currentWindow().focus_by_keyboard = visible;
+}
+
+test "the ring of the focus is drawn after a key, not after a click" {
+    var t = try dvui.testing.init(.{});
+    defer t.deinit();
+
+    const Temp = struct {
+        fn frame() !dvui.App.Result {
+            _ = dvui.button(@src(), "first", .{}, .{ .tag = "first" });
+            _ = dvui.button(@src(), "second", .{}, .{ .tag = "second" });
+            var te = dvui.textEntry(@src(), .{}, .{ .tag = "field" });
+            te.deinit();
+            return .ok;
+        }
+        /// The triangles of the last frame, with the mouse away from every widget.
+        fn triangles() !u32 {
+            const r = windowRectPixels();
+            _ = try currentWindow().addEventMouseMotion(.{ .pt = .{ .x = r.w - 10, .y = r.h - 10 } });
+            try dvui.testing.settle(frame);
+            return currentWindow().renderStats().triangles;
+        }
+        fn clickOn(tag_name: []const u8) !void {
+            try dvui.testing.moveTo(tag_name);
+            try dvui.testing.click(.left);
+            try dvui.testing.settle(frame);
+        }
+    };
+
+    try dvui.testing.settle(Temp.frame);
+    const none = try Temp.triangles();
+
+    // a click gives the focus and no ring
+    try Temp.clickOn("first");
+    try dvui.testing.expectFocused("first");
+    try std.testing.expect(!focusVisible());
+    try std.testing.expectEqual(none, try Temp.triangles());
+
+    // Tab moves it and shows the ring
+    try dvui.testing.pressKey(.tab, .none);
+    try dvui.testing.settle(Temp.frame);
+    try dvui.testing.expectFocused("second");
+    try std.testing.expect(focusVisible());
+    const ring = try Temp.triangles();
+    try std.testing.expect(ring > none);
+
+    // a modifier alone is no key that moves the focus
+    try Temp.clickOn("first");
+    _ = try currentWindow().addEventKey(.{ .code = .left_shift, .mod = .lshift, .action = .down });
+    focusWidget((try dvui.testing.tagGet("second")).id, null, null);
+    try dvui.testing.settle(Temp.frame);
+    try std.testing.expect(!focusVisible());
+
+    // a move by the program after a key shows it, and the program can hide and show it
+    try dvui.testing.pressKey(.a, .none);
+    focusWidget((try dvui.testing.tagGet("first")).id, null, null);
+    try std.testing.expect(focusVisible());
+    focusVisibleSet(false);
+    try std.testing.expectEqual(none, try Temp.triangles());
+    focusVisibleSet(true);
+    try std.testing.expectEqual(ring, try Temp.triangles());
+
+    // a press of the pointer hides it
+    try dvui.testing.click(.left);
+    try std.testing.expect(!focusVisible());
+    try dvui.testing.settle(Temp.frame);
+
+    // a text entry shows its ring however it got the focus
+    try Temp.clickOn("field");
+    try dvui.testing.expectFocused("field");
+    try std.testing.expect(!focusVisible());
+    const field_clicked = try Temp.triangles();
+    focusVisibleSet(true);
+    try std.testing.expectEqual(field_clicked, try Temp.triangles());
+
+    // and it is a ring: the field without the focus draws less
+    try Temp.clickOn("first");
+    try std.testing.expect(field_clicked > try Temp.triangles());
+}
+
 /// Id of the focused widget (if any) in the focused subwindow.
 ///
 /// Only valid between `Window.begin`and `Window.end`.
@@ -719,6 +819,18 @@ pub fn focusedWidgetId() ?Id {
     const cw = currentWindow();
     const sw = cw.subwindows.focused() orelse return null;
     return sw.focused_widget_id;
+}
+
+/// Physical border rect of the focused widget of the focused subwindow, as it
+/// was when that widget last registered: this frame where it registered
+/// already, else the frame before.  Null where no widget has the focus, or
+/// where the focused widget has not registered since it got it.
+///
+/// Only valid between `Window.begin`and `Window.end`.
+pub fn focusedWidgetRect() ?Rect.Physical {
+    const fid = focusedWidgetId() orelse return null;
+    const fr = currentWindow().focused_widget_rect orelse return null;
+    return if (fr.id == fid) fr.rect else null;
 }
 
 /// Id of the focused widget (if any) in the current subwindow.
@@ -1102,14 +1214,13 @@ pub fn refresh(win: ?*Window, src: std.builtin.SourceLocation, id: ?Id) void {
     }
 }
 
-/// Get the textual content of the system clipboard.  Caller must copy.
+/// Request clipboard contents be delivered as a text event in a later frame.
 ///
 /// Only valid between `Window.begin`and `Window.end`.
-pub fn clipboardText() []const u8 {
+pub fn clipboardPasteRequest() void {
     const cw = currentWindow();
-    return cw.backend.clipboardText() catch |err| blk: {
-        logError(@src(), err, "Could not get clipboard text", .{});
-        break :blk "";
+    cw.backend.clipboardPasteRequest() catch |err| {
+        logError(@src(), err, "clipboardPasteRequest failed", .{});
     };
 }
 
@@ -2027,7 +2138,51 @@ pub fn animationGet(id: Id, key: []const u8) ?Animation {
     return currentWindow().animations.get(h);
 }
 
+/// Create and maintain a seamless repeating animation.  The animation
+/// parameters can be changed from frame to frame but start_time only matters on
+/// the first frame.
+///
+/// Returns the current Animation.value(), or null if the animation duration is
+/// set to 0.
+///
+/// Only valid between `Window.begin` and `Window.end`.
+pub fn animationRepeat(id: Id, key: []const u8, anim: Animation) ?f32 {
+    const duration = anim.end_time - anim.start_time;
+    if (animationGet(id, key)) |a| {
+        if (duration <= 0) {
+            animation(id, key, .{ .end_time = 0 }); // will be removed next Window.begin, and not ask for more frames
+            return null;
+        }
+
+        var newa = anim; // parts may have changed
+        newa.start_time = a.start_time; // keep the previous start
+        newa.end_time = a.start_time + duration; // use new duration
+        if (newa.done()) {
+            // this animation is expired, seamlessly transition to next animation
+            const times_behind = @divFloor(-newa.end_time, duration);
+            newa.start_time = newa.end_time + duration * times_behind;
+            newa.end_time = newa.start_time + duration;
+            std.debug.assert(newa.start_time <= 0);
+            std.debug.assert(newa.end_time > 0);
+            animation(id, key, newa);
+            return newa.value();
+        }
+
+        // parts might have changed
+        animation(id, key, newa);
+        return newa.value();
+    }
+
+    // first frame we are seeing the spinner
+    if (duration > 0) {
+        animation(id, key, anim);
+    }
+
+    return null;
+}
+
 /// How long a hover fade (see `hoverFade`) takes to reach full intensity.
+/// This also affects focus ring/indication and new floatingWindow fade in.
 pub var hover_fade_secs: f32 = 0.12;
 
 /// Fades toward 1 while `on` and toward 0 while not, taking `secs` for a full
@@ -2080,7 +2235,7 @@ pub fn stateFade(id: Id, key: []const u8, on: bool, secs: f32) f32 {
 ///
 /// Only valid between `Window.begin` and `Window.end`.
 pub fn hoverFade(id: Id, hovered: bool) f32 {
-    return stateFade(id, "__hover_fade", hovered, hover_fade_secs);
+    return stateFade(id, "_hover_fade", hovered, hover_fade_secs);
 }
 
 /// Add a timer for id that will be `timerDone` on the first frame after micros
@@ -2477,7 +2632,7 @@ fn tabIndexDirScore(unit: Point.Physical, start: Point.Physical, edge: Point.Phy
     if (unit.x * p.x + unit.y * p.y <= 0) return;
 
     p = r.center();
-    //Path.stroke(.{ .points = &.{p} }, .{ .thickness = 5.0, .color = .green, .after = true });
+    //Path.stroke(.{ .start = p }, .{ .thickness = 10.0, .color = .green, .endcap_style = .round, .after = true });
     p = p.diff(start);
 
     const dot = unit.x * p.x + unit.y * p.y;
@@ -2546,8 +2701,6 @@ pub fn tabIndexDirectionEx(angle: f32, event_num: ?u16, tabidxs: []dvui.TabIndex
                     start.y += d * unit.y;
                     start.x = std.math.clamp(start.x, r.x, r.x + r.w);
                     start.y = std.math.clamp(start.y, r.y, r.y + r.h);
-
-                    //Path.stroke(.{ .points = &.{start} }, .{ .thickness = 5.0, .color = .red });
                 }
             }
         }
@@ -2733,18 +2886,165 @@ pub fn floatingWindow(src: std.builtin.SourceLocation, floating_opts: FloatingWi
 
 /// Spawn a new OS Window and subsequent widgets will be drawn on it.
 ///
-/// If the backend doesn't support multiple OS windows, it will fallback
-/// to a `dvui.floatingWindow`.
+/// If the backend doesn't support multiple OS windows (or fails to spawn one),
+/// it will fallback to a `dvui.floatingWindow`.
 ///
 /// Only valid between `Window.begin` and `Window.end`.
-pub fn osWindow(src: std.builtin.SourceLocation, os_win_opts: OsWindowWidget.InitOptions, dvui_win_opts: Window.InitOptions) OsWindowWidget {
-    if (Backend.support_child_os_wins)
-        if (OsWindowWidget.osWindowImpl(src, os_win_opts, dvui_win_opts)) |widget| {
-            return widget;
-        };
-    // This will be in the same dvui.Window. Should we somehow override dvui_win_opts ?
-    return OsWindowWidget.osWindowFallback(src, os_win_opts);
+pub fn osWindow(src: std.builtin.SourceLocation, os_win_opts: OsWindowWidget.InitOptions, dvui_win_opts: Window.InitOptions) !OsWindowWidget {
+    return OsWindowWidget.init(src, os_win_opts, dvui_win_opts);
 }
+
+pub const PopWindow = struct {
+    pub const InitOptions = struct {
+        /// Tracks whether the win is "popped" (os window) or not.
+        ///
+        /// If not set, dvui will handle it internally, but we can't remember the position
+        /// chosen by the user if the widget is closed.
+        ///
+        /// Both gives user the feeback of current state and allow to externally control it.
+        pop_flag: ?*bool = null,
+
+        /// Both control if the window is open, and feedback if the window is closed
+        /// via dedicated button or shortcut.
+        /// If left to null, float has no close button and the os one cannot be closed
+        /// via the desktop manager.
+        open_flag: ?*bool = null,
+        // TODO : reflect on this, how it interacts with persist_window_geometry
+        /// Used to persist the position/size of the floating window across when
+        /// it's not being run or in pop state. Also defines initial position.
+        rect_or_size: ?*Rect = null,
+
+        /// Title of the window.
+        title: ?[:0]const u8 = null,
+
+        /// Displayed on the window header.
+        right_str: ?[]const u8 = null,
+    };
+
+    inner: union(enum) { os: OsWindowWidget, float: *FloatingWindowWidget },
+    layout: BoxWidget,
+
+    pub fn init(self: *PopWindow, src: std.builtin.SourceLocation, init_opts: InitOptions, opts: Options) void {
+        self.* = .{
+            .inner = undefined,
+            .layout = undefined,
+        };
+        const uniqueId = dvui.parentGet().extendId(src, opts.idExtra());
+        const popf = if (init_opts.pop_flag) |pf| pf else dataGetPtrDefault(null, uniqueId, "_pop_flag", bool, false);
+        var ok: bool = false;
+        if (popf.*) {
+            const osWin = osWindow(src, .{ .title = blk: {
+                if (init_opts.right_str) |rs| {
+                    break :blk std.fmt.allocPrintSentinel(dvui.currentWindow().arena(), "{s} - {s}", .{ init_opts.title orelse "", rs }, 0) catch "OOM";
+                } else {
+                    break :blk init_opts.title;
+                }
+            } }, .{
+                .open_flag = init_opts.open_flag,
+                .id_extra = opts.idExtra(),
+            }) catch blk: {
+                break :blk null;
+            };
+
+            if (osWin) |osw| {
+                self.inner = .{ .os = osw };
+                ok = true;
+            }
+
+            var defaults = dvui.FloatingWindowWidget.defaults;
+            defaults.name = "OsWindow";
+            defaults.margin = null;
+            defaults.border = null;
+            defaults.corners = .{
+                .tl = .square,
+                .tr = .square,
+                .br = .default,
+                .bl = .default,
+            };
+
+            // match FloatingWindowWidget layout
+            self.layout.init(@src(), .{}, defaults.override(opts).override(.{ .rect = .cast(dvui.windowRect()) }));
+            self.layout.drawBackground();
+
+            if (init_opts.pop_flag) |pf| {
+                // make sure this draws on top of everything else
+                var ftb: dvui.RenderFrontToBack = undefined;
+                ftb.init();
+                defer ftb.deinit();
+
+                var vbox: dvui.BoxWidget = undefined;
+                // start at top right corner
+                vbox.init(@src(), .{}, .{ .rect = .{ .x = self.layout.data().contentRect().w } });
+                defer vbox.deinit();
+
+                if (dvui.minSizeGet(vbox.data().id)) |ms| {
+                    // move left by our min size
+                    var r = vbox.data().rect;
+                    r.x -= ms.w;
+                    vbox.data().rectSet(r);
+                }
+
+                const icon_opts: Options = .{
+                    .corners = .all(1000),
+                    .padding = Rect.all(2),
+                    .margin = Rect.all(2),
+                };
+                if (dvui.buttonIcon(@src(), "pop", entypo.popup, .{}, .{}, icon_opts)) {
+                    pf.* = !pf.*;
+                }
+            }
+        }
+
+        if (!ok) {
+            self.inner = .{ .float = dvui.floatingWindow(src, .{ .open_flag = init_opts.open_flag }, opts) };
+
+            self.inner.float.dragAreaSet(dvui.windowHeader(.{
+                .title = init_opts.title orelse "",
+                .right_str = init_opts.right_str,
+                .open_flag = init_opts.open_flag,
+                .pop_flag = init_opts.pop_flag,
+            }));
+        }
+    }
+
+    pub fn deinit(self: *PopWindow) void {
+        defer if (dvui.widgetIsAllocated(self)) dvui.widgetFree(self);
+        switch (self.inner) {
+            .os => |os| {
+                self.layout.deinit();
+                os.deinit();
+            },
+            .float => |f| f.deinit(),
+        }
+    }
+
+    pub fn data(self: *PopWindow) *dvui.WidgetData {
+        switch (self.inner) {
+            .os => |os| return os.data(),
+            .float => |f| return f.data(),
+        }
+    }
+};
+
+/// Both a floatingWindow and an osWindow, with a button allowing toggle by the user.
+///
+/// See `floatingWindow` and `osWindow` for dedicated options.
+///
+/// If the backend doesn't support multiple os win, always shows as a simple float.
+///
+/// Only valid between `Window.begin` and `Window.end`.
+pub fn popWindow(src: std.builtin.SourceLocation, pop_opts: PopWindow.InitOptions, opts: dvui.Options) *PopWindow {
+    var ret = widgetAlloc(PopWindow);
+    ret.init(src, pop_opts, opts);
+    return ret;
+}
+
+pub const WindowHeaderOptions = struct {
+    title: []const u8,
+    right_str: ?[]const u8 = null,
+    open_flag: ?*bool = null,
+    pop_flag: ?*bool = null,
+};
 
 /// Normal widgets seen at the top of `floatingWindow`.  Includes a close
 /// button, title str, and right_str, depends on dvui.Window.button_order:
@@ -2757,42 +3057,70 @@ pub fn osWindow(src: std.builtin.SourceLocation, os_win_opts: OsWindowWidget.Ini
 /// floating_win.dragAreaSet(dvui.windowHeader("Title", "", show_flag));
 ///
 /// Only valid between `Window.begin`and `Window.end`.
-pub fn windowHeader(str: []const u8, right_str: []const u8, openflag: ?*bool) Rect.Physical {
-    var over = dvui.overlay(@src(), .{ .expand = .horizontal, .name = "WindowHeader" });
+pub fn windowHeader(options: WindowHeaderOptions) Rect.Physical {
+    var header = dvui.box(@src(), .{ .dir = .horizontal }, .{ .expand = .horizontal, .name = "WindowHeader" });
     const bo = dvui.currentWindow().button_order;
+    const font: Font = .theme(.heading);
 
-    const align_x: f32 = if (bo == .ok_cancel) 0.0 else 0.5;
-    dvui.labelNoFmt(@src(), str, .{ .align_x = align_x }, .{
-        .expand = .horizontal,
-        .font = .theme(.heading),
-        .padding = .{ .x = 6, .y = 6, .w = 6, .h = 4 },
-        .label = .{ .for_id = dvui.subwindowCurrentId() },
-    });
-
-    var hbox: ?*BoxWidget = null;
-    if (bo == .ok_cancel) hbox = dvui.box(@src(), .{ .dir = .horizontal }, .{ .gravity_x = 1.0 });
-
-    if (openflag) |of| {
-        const opts: Options = .{ .font = .theme(.heading), .corners = .all(1000), .padding = Rect.all(2), .margin = Rect.all(2), .gravity_y = 0.5, .expand = .ratio, .gravity_x = if (bo == .ok_cancel) 1.0 else 0.0 };
-        if (dvui.buttonIcon(
-            @src(),
-            "close",
-            entypo.cross,
-            .{},
-            .{},
-            opts,
-        )) {
+    if (options.open_flag) |of| {
+        const opts: Options = .{
+            .corners = .all(1000),
+            .padding = Rect.all(2),
+            .margin = Rect.all(2),
+            .gravity_y = 0.5,
+            .expand = .ratio,
+            .gravity_x = if (bo == .ok_cancel) 1.0 else 0.0,
+        };
+        if (dvui.buttonIcon(@src(), "close", entypo.cross, .{}, .{}, opts)) {
             of.* = false;
         }
     }
 
-    dvui.labelNoFmt(@src(), right_str, .{}, .{ .gravity_x = if (bo == .ok_cancel) 0.0 else 1.0 });
+    if (Backend.support_child_os_wins) {
+        if (options.pop_flag) |pf| {
+            const opts: Options = .{
+                .corners = .all(1000),
+                .padding = Rect.all(2),
+                .margin = Rect.all(2),
+                .gravity_y = 0.5,
+                .expand = .ratio,
+                .gravity_x = 1.0,
+            };
+            if (dvui.buttonIcon(@src(), "pop", entypo.popup, .{}, .{}, opts)) {
+                pf.* = !pf.*;
+            }
+        }
+    }
 
-    if (hbox) |hb| hb.deinit();
+    if (options.right_str) |rs| {
+        dvui.labelNoFmt(@src(), rs, .{}, .{
+            .gravity_x = 1.0,
+            .padding = .{ .x = 6, .y = 6, .w = 6, .h = 4 },
+        });
+    }
+
+    var lw: LabelWidget = undefined;
+    lw.initNoFmt(@src(), options.title, .{}, .{
+        .expand = .horizontal,
+        .font = font,
+        .padding = .{ .x = 6, .y = 6, .w = 6, .h = 4 },
+        .label = .{ .for_id = dvui.subwindowCurrentId() },
+    });
+
+    if (bo == .cancel_ok) {
+        // align the title with the window if possible
+        // change label alignment now we know how big the text is
+        const window_center = header.data().contentRect().w / 2 - (lw.data().rect.x + lw.data().min_size.w / 2);
+        lw.init_options.align_x = std.math.clamp(window_center / (lw.data().rect.w - lw.data().min_size.w), 0, 1);
+    }
+    lw.draw();
+    lw.deinit();
+
+    // _ = dvui.separator(@src(), .{ .rect = .{ .x = header.data().contentRect().w / 2 }, .expand = .vertical, .color_fill = .red });
 
     const evts = events();
     for (evts) |*e| {
-        if (!eventMatch(e, .{ .id = over.data().id, .r = over.data().contentRectScale().r }))
+        if (!eventMatch(e, .{ .id = header.data().id, .r = header.data().contentRectScale().r }))
             continue;
 
         if (e.evt == .mouse and e.evt.mouse.action == .press and e.evt.mouse.button.pointer()) {
@@ -2802,13 +3130,13 @@ pub fn windowHeader(str: []const u8, right_str: []const u8, openflag: ?*bool) Re
         } else if (e.evt == .mouse and e.evt.mouse.action == .focus) {
             // our window will already be focused, but this prevents the window
             // from clearing the focused widget
-            e.handle(@src(), over.data());
+            e.handle(@src(), header.data());
         }
     }
 
-    var ret = over.data().rectScale().r;
+    var ret = header.data().rectScale().r;
 
-    over.deinit();
+    header.deinit();
 
     const swd = dvui.separator(@src(), .{ .expand = .horizontal });
     ret.h += swd.rectScale().r.h;
@@ -2906,8 +3234,8 @@ pub fn dialog(src: std.builtin.SourceLocation, user_struct: anytype, opts: Dialo
     // add all fields of user_struct
     inline for (@typeInfo(@TypeOf(user_struct)).@"struct".field_names, 0..) |f_name, i| {
         field_keys.append(dvui.currentWindow().arena(), .widget(id, f_name)) catch {};
-        const ft = @typeInfo(@TypeOf(user_struct)).@"struct".field_types[i];
-        if (ft == std.lang.Type.Pointer and (ft.pointer.size == .slice or (ft.pointer.size == .one and @typeInfo(ft.pointer.child) == .array))) {
+        const ft = @typeInfo(@typeInfo(@TypeOf(user_struct)).@"struct".field_types[i]);
+        if (ft == .pointer and (ft.pointer.size == .slice or (ft.pointer.size == .one and @typeInfo(ft.pointer.child) == .array))) {
             dataSetSlice(opts.window, id, f_name, @field(user_struct, f_name));
         } else {
             dataSet(opts.window, id, f_name, @field(user_struct, f_name));
@@ -2963,7 +3291,7 @@ pub fn dialogDisplay(id: Id) !void {
     defer win.deinit();
 
     var header_openflag = true;
-    win.dragAreaSet(dvui.windowHeader(title, "", &header_openflag));
+    win.dragAreaSet(dvui.windowHeader(.{ .title = title, .open_flag = &header_openflag }));
     if (!header_openflag) {
         dvui.dialogRemove(id);
         if (callafter) |ca| {
@@ -3550,7 +3878,7 @@ pub fn groupBox(src: std.builtin.SourceLocation, label_str: []const u8, opts: Op
         .label = .{ .text = label_str },
     }).override(opts);
 
-    const text_size = options.fontGet().textSize(label_str);
+    const text_size = options.fontGet().textSize(label_str).size;
 
     // Offset top margin and padding to account for label
     options.margin.?.y += @max(text_size.h / 2 - options.borderGet().y / 2, 0);
@@ -3606,20 +3934,20 @@ pub fn groupBox(src: std.builtin.SourceLocation, label_str: []const u8, opts: Op
         path.addPoint(.{ .x = left_x, .y = r.y }); // left edge of label
 
         const tl = dvui.Point.Physical{ .x = r.x + cr.tl.radius(), .y = r.y + cr.tl.radius() };
-        path.addArc(tl, cr.tl.radius(), std.math.pi * 1.5, std.math.pi, false);
+        path.addArc(tl, cr.tl.radius(), std.math.pi * 1.5, std.math.pi);
 
         const bl = dvui.Point.Physical{ .x = r.x + cr.tl.radius(), .y = r.y + r.h - cr.tl.radius() };
-        path.addArc(bl, cr.tl.radius(), std.math.pi, std.math.pi * 0.5, false);
+        path.addArc(bl, cr.tl.radius(), std.math.pi, std.math.pi * 0.5);
 
         const br = dvui.Point.Physical{ .x = r.x + r.w - cr.tl.radius(), .y = r.y + r.h - cr.tl.radius() };
-        path.addArc(br, cr.tl.radius(), std.math.pi * 0.5, 0, false);
+        path.addArc(br, cr.tl.radius(), std.math.pi * 0.5, 0);
 
         const tr = dvui.Point.Physical{ .x = r.x + r.w - cr.tl.radius(), .y = r.y + cr.tl.radius() };
-        path.addArc(tr, cr.tl.radius(), std.math.pi * 2, std.math.pi * 1.5, false);
+        path.addArc(tr, cr.tl.radius(), std.math.pi * 2, std.math.pi * 1.5);
 
         path.addPoint(.{ .x = right_x, .y = r.y }); // right edge of label
 
-        path.build().stroke(.{ .thickness = options.borderGet().x * rs, .color = .{ .color = dvui.themeGet().border } });
+        dvui.Path.stroke(&.{path.build()}, .{ .thickness = options.borderGet().x * rs, .color = .{ .color = dvui.themeGet().border } });
     }
     return b;
 }
@@ -3673,7 +4001,11 @@ pub fn textLayout(src: std.builtin.SourceLocation, init_opts: TextLayoutWidget.I
     return ret;
 }
 
-/// Context menu activated by mouse right click and touch "long press" (0.5s).
+/// Context menu activated by mouse right click and touch "long press" (0.5s),
+/// at the pointer, and by the keys of the keybind "context_menu" (the Menu key
+/// and Shift+F10) where the focused widget lies within the rect, under that
+/// widget.  As the menu closes, the focus goes back to the widget that had it
+/// as the menu opened.
 ///
 /// Pass a screen space pixel rect in `init_opts`, then `.activePoint()` says
 /// whether to show a menu.
@@ -3864,7 +4196,15 @@ pub fn spacer(src: std.builtin.SourceLocation, opts: Options) WidgetData {
     return wd;
 }
 
-pub fn spinner(src: std.builtin.SourceLocation, opts: Options) void {
+pub const SpinnerOptions = struct {
+    /// Length of spinner animation in seconds.
+    duration: f32 = 3.0,
+};
+
+/// Spinner that animates to show activity.  Pushes framerate to maximum.
+///
+/// Only valid between `Window.begin`and `Window.end`.
+pub fn spinner(src: std.builtin.SourceLocation, init_opts: SpinnerOptions, opts: Options) void {
     var defaults: Options = .{
         .name = "Spinner",
         .min_size_content = .{ .w = 50, .h = 50 },
@@ -3882,23 +4222,7 @@ pub fn spinner(src: std.builtin.SourceLocation, opts: Options) void {
     const rs = wd.contentRectScale();
     const r = rs.r;
 
-    var t: f32 = 0;
-    const anim = Animation{ .end_time = 3_000_000 };
-    if (animationGet(wd.id, "_t")) |a| {
-        // existing animation
-        var aa = a;
-        if (aa.done()) {
-            // this animation is expired, seamlessly transition to next animation
-            aa = anim;
-            aa.start_time = a.end_time;
-            aa.end_time += a.end_time;
-            animation(wd.id, "_t", aa);
-        }
-        t = aa.value();
-    } else {
-        // first frame we are seeing the spinner
-        animation(wd.id, "_t", anim);
-    }
+    const t = animationRepeat(wd.id, "_spinner", .{ .end_time = @intFromFloat(init_opts.duration * std.time.us_per_s) }) orelse return;
 
     var path: Path.Builder = .init(dvui.currentWindow().lifo());
     defer path.deinit();
@@ -3909,8 +4233,8 @@ pub fn spinner(src: std.builtin.SourceLocation, opts: Options) void {
     // end begins slow, catching up to start
     const end = full_circle * easing.inSine(t);
 
-    path.addArc(r.center(), @min(r.w, r.h) / 3, start, end, false);
-    path.build().stroke(.{ .thickness = 3.0 * rs.s, .color = .{ .color = options.color(.text).toColor() } });
+    path.addArc(r.center(), @min(r.w, r.h) / 3, start, end);
+    dvui.Path.stroke(&.{path.build()}, .{ .thickness = 3.0 * rs.s, .color = .{ .color = options.color(.text).toColor() } });
 }
 
 pub fn scale(src: std.builtin.SourceLocation, init_opts: ScaleWidget.InitOptions, opts: Options) *ScaleWidget {
@@ -4089,6 +4413,16 @@ pub fn icon(src: std.builtin.SourceLocation, name: []const u8, tvg_bytes: []cons
 }
 
 pub const ImageInitOptions = struct {
+    /// Copies Options.Expand and adds cover
+    pub const Shrink = enum {
+        none,
+        horizontal,
+        vertical,
+        both,
+        ratio,
+        cover,
+    };
+
     /// Data to create the texture.
     source: ImageSource,
 
@@ -4099,11 +4433,11 @@ pub const ImageInitOptions = struct {
     /// - vertical => crop width, fit height
     /// - both => fit in rect ignoring aspect ratio
     /// - ratio => fit in rect maintaining aspect ratio
-    shrink: ?Options.Expand = null,
+    shrink: ?Shrink = null,
 
     /// What portion of the underlying image to show [0-1].  Note the w/h is a
-    //distance from x/y, so to flip horizontally use:
-    ///  .{ .x = 1, .y = 0, .w = -1, .h = 1 }
+    /// distance from x/y, so to flip horizontally use:
+    /// .{ .x = 1, .y = 0, .w = -1, .h = 1 }
     uv: Rect = .{ .w = 1, .h = 1 },
 };
 
@@ -4112,6 +4446,8 @@ pub const ImageInitOptions = struct {
 /// Please pass the .label option to add accessibility text to the image.
 ///
 /// See `imageSize`.
+///
+/// Pass .expand = .both and .shrink = .cover to get the effect of css "object-fit: cover"
 ///
 /// Only valid between `Window.begin`and `Window.end`.
 pub fn image(src: std.builtin.SourceLocation, init_opts: ImageInitOptions, opts: Options) WidgetData {
@@ -4126,38 +4462,61 @@ pub fn image(src: std.builtin.SourceLocation, init_opts: ImageInitOptions, opts:
         size = dvui.imageSize(init_opts.source) catch .{ .w = 10, .h = 10 };
     }
 
-    var wd = WidgetData.init(src, .{}, options.override(.{ .min_size_content = size }));
+    var e = options.expandGet();
+
+    // We will handle expand .ratio below
+    var wd = WidgetData.init(src, .{}, options.override(.{ .min_size_content = size, .expand = if (e == .ratio) .both else null }));
     wd.register();
 
     const cr = wd.contentRect();
     const ms = wd.options.min_size_contentGet();
 
-    var too_big = false;
-    if (ms.w > cr.w or ms.h > cr.h) {
-        too_big = true;
+    const s: ImageInitOptions.Shrink = init_opts.shrink orelse switch (e) {
+        .none => .none,
+        .horizontal => .horizontal,
+        .vertical => .vertical,
+        .both => .both,
+        .ratio => .ratio,
+    };
+
+    if (e == .ratio and (ms.w > cr.w or ms.h > cr.h)) {
+        // expand .ratio causes placeIn to expand OR contract, so limit here to only expansion
+        e = .none;
     }
 
-    var e = wd.options.expandGet();
-    if (too_big) {
-        e = init_opts.shrink orelse e;
-    }
     const g = wd.options.gravityGet();
     var rect = dvui.placeIn(cr, ms, e, g);
 
-    if (too_big and e != .ratio) {
-        if (ms.w > cr.w and !e.isHorizontal()) {
+    if (s == .cover and (e == .both or (ms.w > cr.w and ms.h > cr.h))) {
+        // expand .both and shrink .cover is special case that means enlarge or shrink to cover
+        if (ms.w > 0 and ms.h > 0 and cr.w > 0 and cr.h > 0) {
+            const max_mult = @max(cr.w / ms.w, cr.h / ms.h);
+
+            rect.w = ms.w * max_mult;
+            rect.x -= g.x * (rect.w - cr.w);
+            rect.h = ms.h * max_mult;
+            rect.y -= g.y * (rect.h - cr.h);
+        }
+    } else if (s == .ratio and (ms.w > cr.w or ms.h > cr.h)) {
+        rect = dvui.placeIn(cr, ms, .ratio, g);
+    } else {
+        if (ms.w > cr.w and s != .horizontal and s != .both) {
             rect.w = ms.w;
             rect.x -= g.x * (ms.w - cr.w);
         }
 
-        if (ms.h > cr.h and !e.isVertical()) {
+        if (ms.h > cr.h and s != .vertical and s != .both) {
             rect.h = ms.h;
             rect.y -= g.y * (ms.h - cr.h);
         }
     }
 
+    var old_clip: ?dvui.Rect.Physical = null;
+    if (rect.w > cr.w or rect.h > cr.h) old_clip = dvui.clip(wd.backgroundRectScale().r);
+    defer if (old_clip) |oc| dvui.clipSet(oc);
+
     // rect is the content rect, so expand to the whole rect
-    wd.rect = rect.outset(wd.options.paddingGet()).outset(wd.options.borderGet()).outset(wd.options.marginGet());
+    wd.rectSet(rect.outset(wd.options.paddingGet()).outset(wd.options.borderGet()).outset(wd.options.marginGet()));
 
     var renderBackground: ?Color = if (wd.options.backgroundGet()) wd.options.color(.fill).toColor() else null;
 
@@ -4179,6 +4538,12 @@ pub fn image(src: std.builtin.SourceLocation, init_opts: ImageInitOptions, opts:
     renderImage(init_opts.source, content_rs, render_tex_opts) catch |err| logError(@src(), err, "Could not render image {?s} at {}", .{ opts.name, content_rs });
     wd.minSizeSetAndRefresh();
     wd.minSizeReportToParent();
+
+    // debugging help
+    //const oc = dvui.clipGet();
+    //defer dvui.clipSet(oc);
+    //dvui.clipSet(dvui.windowRectPixels());
+    //wd.rectScale().r.stroke(.{}, .{ .after = true, .thickness = 2.0, .color = if (old_clip != null) .red else .green });
 
     return wd;
 }
@@ -4830,7 +5195,7 @@ pub fn sliderEntry(src: std.builtin.SourceLocation, comptime label_fmt: ?[]const
                     switch (te.action) {
                         .value => |set| {
                             e.handle(@src(), b.data());
-                            var value = std.fmt.parseFloat(f32, set.txt) catch init_opts.min orelse 0;
+                            var value = (std.fmt.parseFloat(f32, set.txt) catch init_opts.min) orelse 0;
                             if (init_opts.min) |min| value = @max(min, value);
                             if (init_opts.max) |max| value = @min(max, value);
                             init_opts.value.* = value;
@@ -5031,7 +5396,10 @@ pub fn checkbox(src: std.builtin.SourceLocation, target: *bool, label_str: ?[]co
     const hover_t = dvui.hoverFade(b.data().id, hovered);
 
     if (b.data().visible()) {
-        const focused = b.data().id == dvui.focusedWidgetId();
+        var focused: f32 = 0.0;
+        if (b.data().id == dvui.focusedWidgetId()) {
+            focused = dvui.stateFade(b.data().id, "_focus_fade", true, dvui.hover_fade_secs);
+        }
         const pressed = dvui.captured(b.data().id);
         checkmark(target.*, focused, rs, pressed, hover_t, options);
     }
@@ -5044,13 +5412,13 @@ pub fn checkbox(src: std.builtin.SourceLocation, target: *bool, label_str: ?[]co
     return ret;
 }
 
-pub fn checkmark(checked: bool, focused: bool, rs: RectScale, pressed: bool, hover_t: f32, opts: Options) void {
+pub fn checkmark(checked: bool, focused_alpha: f32, rs: RectScale, pressed: bool, hover_t: f32, opts: Options) void {
     const cornerRad = opts.cornersGet().finalize(opts.theme).scale(rs.s, CornerRect.Physical);
     const outer = rs.r.snapToPixels();
     outer.fill(cornerRad, .{ .color = opts.color(.border), .fade = 1.0 });
 
-    if (focused) {
-        outer.stroke(cornerRad, .{ .thickness = 2 * rs.s, .color = .{ .color = dvui.themeGet().focus } });
+    if (focused_alpha > 0.0) {
+        outer.stroke(cornerRad, .{ .thickness = 2 * rs.s, .color = .{ .color = dvui.themeGet().focus.opacity(focused_alpha) } });
     }
 
     var options = opts;
@@ -5073,13 +5441,16 @@ pub fn checkmark(checked: bool, focused: bool, rs: RectScale, pressed: bool, hov
         const y = r.y + pad + (0.25 * thick) + size - (third * 0.5);
 
         thick /= 1.5;
+        // Keeps the look from before Path.stroke centered its fade and capped squares at half the width.
+        const width = thick + 0.5;
+        const cap = width / 2 / std.math.sqrt2;
 
-        const path: Path = .{ .points = &.{
-            .{ .x = x - third, .y = y - third },
-            .{ .x = x, .y = y },
-            .{ .x = x + third * 2, .y = y - third * 2 },
-        } };
-        path.stroke(.{ .thickness = thick, .color = options.color(.text), .endcap_style = .square });
+        var path: Path.Builder = .init(dvui.currentWindow().lifo());
+        defer path.deinit();
+        path.addPoint(.{ .x = x - third - cap, .y = y - third - cap });
+        path.addPoint(.{ .x = x, .y = y });
+        path.addPoint(.{ .x = x + third * 2 + cap, .y = y - third * 2 - cap });
+        dvui.Path.stroke(&.{path.build()}, .{ .thickness = width, .color = options.color(.text), .endcap_style = .square });
     }
 }
 
@@ -5117,7 +5488,10 @@ pub fn radio(src: std.builtin.SourceLocation, active: bool, label_str: ?[]const 
     const hover_t = dvui.hoverFade(b.data().id, hovered);
 
     if (b.data().visible()) {
-        const focused = b.data().id == dvui.focusedWidgetId();
+        var focused: f32 = 0.0;
+        if (b.data().id == dvui.focusedWidgetId()) {
+            focused = dvui.stateFade(b.data().id, "_focus_fade", true, dvui.hover_fade_secs);
+        }
         const pressed = dvui.captured(b.data().id);
         radioCircle(active or ret, focused, rs, pressed, hover_t, options);
     }
@@ -5130,13 +5504,13 @@ pub fn radio(src: std.builtin.SourceLocation, active: bool, label_str: ?[]const 
     return ret;
 }
 
-pub fn radioCircle(active: bool, focused: bool, rs: RectScale, pressed: bool, hover_t: f32, opts: Options) void {
+pub fn radioCircle(active: bool, focused_alpha: f32, rs: RectScale, pressed: bool, hover_t: f32, opts: Options) void {
     const cornerRad = CornerRect.Physical.round(1000);
     const r = rs.r.snapToPixels();
     r.fill(cornerRad, .{ .color = opts.color(.border), .fade = 1.0 });
 
-    if (focused) {
-        r.stroke(cornerRad, .{ .thickness = 2 * rs.s, .color = .{ .color = dvui.themeGet().focus } });
+    if (focused_alpha > 0.0) {
+        r.stroke(cornerRad, .{ .thickness = 2 * rs.s, .color = .{ .color = dvui.themeGet().focus.opacity(focused_alpha) } });
     }
 
     var options = opts;
@@ -5151,7 +5525,7 @@ pub fn radioCircle(active: bool, focused: bool, rs: RectScale, pressed: bool, ho
     if (active) {
         const thick = @max(1.0, r.w / 6);
 
-        Path.stroke(.{ .points = &.{r.center()} }, .{ .thickness = thick, .color = options.color(.text) });
+        dvui.Path.stroke(&.{.{ .start = r.center() }}, .{ .thickness = 2 * thick, .color = options.color(.text), .endcap_style = .round });
     }
 }
 
@@ -5452,7 +5826,7 @@ pub fn textEntryColor(src: std.builtin.SourceLocation, init_opts: TextEntryColor
 
     var options = defaults.override(opts);
     if (options.min_size_content == null) {
-        options = options.override(.{ .min_size_content = opts.fontGet().textSize(if (init_opts.allow_alpha) "#DDDDDDDD" else "#DDDDDD") });
+        options = options.override(.{ .min_size_content = opts.fontGet().textSize(if (init_opts.allow_alpha) "#DDDDDDDD" else "#DDDDDD").size });
     }
 
     const id = dvui.parentGet().extendId(src, opts.idExtra());
@@ -5688,10 +6062,10 @@ pub const Picture = struct {
         cw.defer_render_cmds_after = self.prev_dr_cmds_after;
 
         // force all deferred rendering now
-        cw.renderCommands(self.render_cmds.items) catch {};
-        cw.renderCommands(self.render_cmds_after.items) catch {};
+        cw.renderCommands(self.render_cmds.items, self.texture) catch {};
+        cw.renderCommands(self.render_cmds_after.items, self.texture) catch {};
 
-        _ = dvui.renderTarget(self.prev_target);
+        dvui.renderTargetReset(self.texture, self.prev_target);
     }
 
     /// Encode texture as png.  Call after `stop` before `deinit`.

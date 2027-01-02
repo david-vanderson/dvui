@@ -28,6 +28,7 @@ pub var defaults: Options = .{
 pub const Resize = enum {
     none,
     all,
+    preserve_aspect_ratio,
 };
 
 pub const InitOptions = struct {
@@ -103,6 +104,30 @@ const DragPart = enum {
             .right => .arrow_w_e,
         };
     }
+
+    fn canDrag(dp: DragPart, window: *FloatingWindowWidget, me: Event.Mouse) bool {
+        return switch (dp) {
+            .middle => window.drag_area.contains(me.p),
+
+            .top,
+            .bottom,
+            .left,
+            .right,
+            => switch (window.init_options.resize) {
+                .none, .preserve_aspect_ratio => false,
+                .all => true,
+            },
+
+            .top_left,
+            .top_right,
+            .bottom_left,
+            .bottom_right,
+            => switch (window.init_options.resize) {
+                .none => false,
+                .preserve_aspect_ratio, .all => true,
+            },
+        };
+    }
 };
 
 render_ftb: dvui.RenderFrontToBack = undefined,
@@ -120,6 +145,8 @@ auto_size: bool = false,
 auto_size_refresh_prev_value: ?u8 = null,
 drag_part: ?DragPart = null,
 drag_area: Rect.Physical = undefined,
+// Null while window is opaque (every frame once the fade has finished).
+prev_alpha: ?f32 = null,
 
 pub fn init(self: *FloatingWindowWidget, src: std.builtin.SourceLocation, init_opts: InitOptions, opts: Options) void {
     const options = defaults.override(opts);
@@ -308,9 +335,16 @@ pub fn drawBackground(self: *FloatingWindowWidget) void {
         dvui.windowRectPixels().fill(.{}, .{ .color = .{ .color = col } });
     }
 
+    // The first call holds at 0, so the measuring first frame stays
+    // invisible and the fade starts on the first frame on screen.
+    // Do this after the modal fill above so going from one modal dialog to
+    // another doesn't flicker the modal fill.
+    const t = dvui.stateFade(self.data().id, "_fade_in", true, dvui.hover_fade_secs);
+    if (t < 1) self.prev_alpha = dvui.alpha(t);
+
     // we are using BoxWidget to do border/background
     self.layout = @as(BoxWidget, undefined);
-    self.layout.?.init(@src(), .{ .dir = .vertical }, self.options.override(.{ .expand = .both, .name = "Box" }));
+    self.layout.?.init(@src(), .{}, self.options.override(.{ .expand = .both }));
     self.layout.?.drawBackground();
 }
 
@@ -349,13 +383,19 @@ fn dragAdjust(self: *FloatingWindowWidget, p: Point.Natural, dp: Point.Natural, 
             self.data().rect.y += dp.y;
         },
         .bottom_right => {
-            self.data().rect.w = @max(40, p.x - self.data().rect.x);
-            self.data().rect.h = @max(10, p.y - self.data().rect.y);
+            const new_w: f32, const new_h: f32 = self.maybePreserveAspectRatio(.{
+                @max(40, p.x - self.data().rect.x),
+                @max(10, p.y - self.data().rect.y),
+            });
+            self.data().rect.w = new_w;
+            self.data().rect.h = new_h;
         },
         .top_left => {
             const anchor = self.data().rect.bottomRight();
-            const new_w = @max(40, self.data().rect.w - (p.x - self.data().rect.x));
-            const new_h = @max(10, self.data().rect.h - (p.y - self.data().rect.y));
+            const new_w: f32, const new_h: f32 = self.maybePreserveAspectRatio(.{
+                @max(40, self.data().rect.w - (p.x - self.data().rect.x)),
+                @max(10, self.data().rect.h - (p.y - self.data().rect.y)),
+            });
             self.data().rect.x = anchor.x - new_w;
             self.data().rect.w = new_w;
             self.data().rect.y = anchor.y - new_h;
@@ -363,15 +403,21 @@ fn dragAdjust(self: *FloatingWindowWidget, p: Point.Natural, dp: Point.Natural, 
         },
         .bottom_left => {
             const anchor = self.data().rect.topRight();
-            const new_w = @max(40, self.data().rect.w - (p.x - self.data().rect.x));
+            const new_w: f32, const new_h: f32 = self.maybePreserveAspectRatio(.{
+                @max(40, self.data().rect.w - (p.x - self.data().rect.x)),
+                @max(10, p.y - self.data().rect.y),
+            });
             self.data().rect.x = anchor.x - new_w;
             self.data().rect.w = new_w;
-            self.data().rect.h = @max(10, p.y - self.data().rect.y);
+            self.data().rect.h = new_h;
         },
         .top_right => {
             const anchor = self.data().rect.bottomLeft();
-            self.data().rect.w = @max(40, p.x - self.data().rect.x);
-            const new_h = @max(10, self.data().rect.h - (p.y - self.data().rect.y));
+            const new_w: f32, const new_h: f32 = self.maybePreserveAspectRatio(.{
+                @max(40, p.x - self.data().rect.x),
+                @max(10, self.data().rect.h - (p.y - self.data().rect.y)),
+            });
+            self.data().rect.w = new_w;
             self.data().rect.y = anchor.y - new_h;
             self.data().rect.h = new_h;
         },
@@ -392,6 +438,18 @@ fn dragAdjust(self: *FloatingWindowWidget, p: Point.Natural, dp: Point.Natural, 
         },
         .right => {
             self.data().rect.w = @max(40, p.x - self.data().rect.x);
+        },
+    }
+}
+fn maybePreserveAspectRatio(self: *FloatingWindowWidget, target_size: @Vector(2, f32)) @Vector(2, f32) {
+    switch (self.init_options.resize) {
+        .none => unreachable,
+        .all => return target_size,
+        .preserve_aspect_ratio => {
+            // Project `target_size` onto the current size (which is the ratio we need to preserve).
+            const ratio: @Vector(2, f32) = .{ self.data().rect.w, self.data().rect.h };
+            const scale = @reduce(.Add, ratio * target_size) / @reduce(.Add, ratio * ratio);
+            return ratio * @as(@Vector(2, f32), @splat(scale));
         },
     }
 }
@@ -444,7 +502,7 @@ pub fn processEventsBefore(self: *FloatingWindowWidget) void {
                 }
             }
 
-            if (self.init_options.resize == .all and dragPart(me, rs) == .bottom_right) {
+            if (dragPart(me, rs) == .bottom_right and DragPart.bottom_right.canDrag(self, me)) {
                 if (me.action == .press and me.button.pointer()) {
                     // capture and start drag
                     dvui.captureMouse(self.data(), e.num);
@@ -494,11 +552,7 @@ pub fn processEventsAfter(self: *FloatingWindowWidget) void {
                     .press => {
                         if (me.button.pointer()) {
                             const dp = dragPart(me, rs);
-                            if (dp == .middle) {
-                                if (!self.drag_area.contains(me.p)) continue;
-                            } else {
-                                if (self.init_options.resize == .none) continue;
-                            }
+                            if (!dp.canDrag(self, me)) continue;
                             e.handle(@src(), self.data());
                             // capture and start drag
                             dvui.captureMouse(self.data(), e.num);
@@ -527,11 +581,7 @@ pub fn processEventsAfter(self: *FloatingWindowWidget) void {
                     },
                     .position => {
                         const dp = dragPart(me, rs);
-                        if (dp == .middle) {
-                            if (!self.drag_area.contains(me.p)) continue;
-                        } else {
-                            if (self.init_options.resize == .none) continue;
-                        }
+                        if (!dp.canDrag(self, me)) continue;
                         dvui.cursorSet(dp.cursor());
                     },
                     else => {},
@@ -591,6 +641,7 @@ pub fn minSizeForChild(self: *FloatingWindowWidget, s: Size) void {
 pub fn deinit(self: *FloatingWindowWidget) void {
     defer if (dvui.widgetIsAllocated(self)) dvui.widgetFree(self);
     defer self.* = undefined;
+    defer if (self.prev_alpha) |a| dvui.alphaSet(a);
     if (self.layout) |*l| l.deinit();
 
     if (self.auto_size_refresh_prev_value) |pv| {

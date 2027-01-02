@@ -18,6 +18,7 @@ pub const WindowState = struct {
     last_pixel_size: dvui.Size.Physical = .{ .w = 800, .h = 600 },
     last_window_size: dvui.Size.Natural = .{ .w = 800, .h = 600 },
     cursor_last: dvui.enums.Cursor = .arrow,
+    paste_requested: bool = false,
 
     device: *win32.ID3D11Device,
     device_context: *win32.ID3D11DeviceContext,
@@ -646,9 +647,9 @@ fn createBuffer(state: *WindowState, bind_type: anytype, comptime InitialType: t
 }
 
 // ############ Satisfy DVUI interfaces ############
-pub fn textureCreate(self: Context, pixels: [*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
-    if (options.format != .rgba_32) {
-        log.err("textureCreate currently only supports pixel format .rgba_32", .{});
+pub fn textureCreate(self: Context, maybe_pixels: ?[*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
+    if (options.format != .rgba_32 or options.resolveColorSpace() != .srgb) {
+        log.err("textureCreate currently only supports pixel format .rgba_32 with color space .srgb", .{});
         return dvui.Backend.TextureError.TextureCreate;
     }
 
@@ -671,23 +672,28 @@ pub fn textureCreate(self: Context, pixels: [*]const u8, options: dvui.Texture.C
         .MiscFlags = .{},
     };
 
-    var resource_data = std.mem.zeroes(win32.D3D11_SUBRESOURCE_DATA);
-    resource_data.pSysMem = pixels;
-    resource_data.SysMemPitch = options.width * 4; // 4 byte per pixel (RGBA)
+    var resource_data_buf = std.mem.zeroes(win32.D3D11_SUBRESOURCE_DATA);
+    const resource_data: ?*win32.D3D11_SUBRESOURCE_DATA = rd: {
+        const pixels = maybe_pixels orelse break :rd null;
+        resource_data_buf.pSysMem = pixels;
+        resource_data_buf.SysMemPitch = options.width * 4; // 4 byte per pixel (RGBA)
+        break :rd &resource_data_buf;
+    };
 
     resToErr(
-        state.device.CreateTexture2D(&tex_desc, &resource_data, &texture),
+        state.device.CreateTexture2D(&tex_desc, resource_data, &texture),
         "CreateTexture2D in textureCreate",
     ) catch return dvui.Backend.TextureError.TextureCreate;
     errdefer _ = texture.IUnknown.Release();
 
     log.debug("created texture @0x{x}", .{@intFromPtr(texture)});
 
-    return dvui.Texture{
+    return .{
         .ptr = texture,
         .width = options.width,
         .height = options.height,
         .format = options.format,
+        .color_space = options.resolveColorSpace(),
         .interpolation = options.interpolation,
         .wrap_u = options.wrap_u,
         .wrap_v = options.wrap_v,
@@ -714,8 +720,8 @@ pub fn textureUpdate(
 }
 
 pub fn textureCreateTarget(self: Context, options: dvui.Texture.CreateOptions) !dvui.TextureTarget {
-    if (options.format != .rgba_32) {
-        log.err("textureCreateTarget currently only supports pixel format .rgba_32", .{});
+    if (options.format != .rgba_32 or options.resolveColorSpace() != .srgb) {
+        log.err("textureCreateTarget currently only supports pixel format .rgba_32 with color space .srgb", .{});
         return dvui.Backend.TextureError.TextureCreate;
     }
 
@@ -743,11 +749,12 @@ pub fn textureCreateTarget(self: Context, options: dvui.Texture.CreateOptions) !
     ) catch return dvui.Backend.TextureError.TextureCreate;
     errdefer _ = texture.IUnknown.Release();
 
-    return dvui.TextureTarget{
+    return .{
         .ptr = @ptrCast(texture),
         .width = options.width,
         .height = options.height,
         .format = options.format,
+        .color_space = options.resolveColorSpace(),
         .interpolation = options.interpolation,
         .wrap_u = options.wrap_u,
         .wrap_v = options.wrap_v,
@@ -965,6 +972,33 @@ pub fn begin(self: Context, arena: std.mem.Allocator) !void {
 
     var clear_color = [_]f32{ 1.0, 1.0, 1.0, 0.0 };
     state.device_context.ClearRenderTargetView(state.render_target orelse return, @ptrCast((&clear_color).ptr));
+
+    if (state.paste_requested) blk: {
+        state.paste_requested = false;
+
+        boolToErr(win32.OpenClipboard(hwndFromContext(self)), "OpenClipboard in begin") catch break :blk;
+        defer boolToErr(win32.CloseClipboard(), "CloseClipboard in begin") catch {};
+
+        // istg, windows. why. why utf16.
+        const data_handle = win32.GetClipboardData(@backingInt(win32.CF_UNICODETEXT)) orelse {
+            lastErr("GetClipboardData in begin") catch {};
+            break :blk;
+        };
+
+        var res: []u8 = undefined;
+        {
+            const handle: isize = @intCast(@intFromPtr(data_handle));
+            const data: [*:0]u16 = @ptrCast(@alignCast(win32.GlobalLock(handle) orelse break :blk));
+            defer boolToErr(win32.GlobalUnlock(handle), "GlobalUnlock in begin") catch {};
+
+            // we want this to be a sane format.
+            res = std.unicode.utf16LeToUtf8Alloc(state.arena, std.mem.span(data)) catch |err| switch (err) {
+                else => break :blk,
+            };
+        }
+
+        _ = try dvui.currentWindow().addEventText(.{ .text = res });
+    }
 }
 
 pub fn end(self: Context) !void {
@@ -1027,31 +1061,9 @@ pub fn sleep(_: Context, ns: u64) void {
     dvui.io.sleep(.fromNanoseconds(ns), .awake) catch {};
 }
 
-pub fn clipboardText(self: Context) ![]const u8 {
+pub fn clipboardPasteRequest(self: Context) !void {
     const state = stateFromHwnd(hwndFromContext(self));
-    boolToErr(win32.OpenClipboard(hwndFromContext(self)), "OpenClipboard in clipboardText") catch return "";
-    defer boolToErr(win32.CloseClipboard(), "CloseClipboard in clipboardText") catch {};
-
-    // istg, windows. why. why utf16.
-    const data_handle = win32.GetClipboardData(@backingInt(win32.CF_UNICODETEXT)) orelse {
-        lastErr("GetClipboardData in clipboardText") catch {};
-        return "";
-    };
-
-    var res: []u8 = undefined;
-    {
-        const handle: isize = @intCast(@intFromPtr(data_handle));
-        const data: [*:0]u16 = @ptrCast(@alignCast(win32.GlobalLock(handle) orelse return ""));
-        defer boolToErr(win32.GlobalUnlock(handle), "GlobalUnlock in clipboardText") catch {};
-
-        // we want this to be a sane format.
-        res = std.unicode.utf16LeToUtf8Alloc(state.arena, std.mem.span(data)) catch |err| switch (err) {
-            error.OutOfMemory => |e| return e,
-            else => return dvui.Backend.GenericError.BackendError,
-        };
-    }
-
-    return res;
+    state.paste_requested = true; // handled in begin()
 }
 
 pub fn clipboardTextSet(self: Context, text: []const u8) !void {
@@ -1217,6 +1229,11 @@ pub fn attach(
     if (dvui.accesskit_enabled) {
         window_state.dvui_window.accesskit.initialize();
     }
+
+    // Win32 counts no clicks past a double, so dvui counts them, by the
+    // system's interval and its rectangle around the first click.
+    window_state.dvui_window.click_interval_ns = @as(i128, win32.GetDoubleClickTime()) * std.time.ns_per_ms;
+    window_state.dvui_window.click_distance = @as(f32, @floatFromInt(win32.GetSystemMetrics(win32.SM_CXDOUBLECLK))) / 2;
 
     std.debug.assert(stateFromHwnd(hwnd) == window_state);
     return contextFromHwnd(hwnd);

@@ -5,6 +5,7 @@ const dvui = @import("dvui");
 pub const c = @import("raylib-c");
 
 pub const kind: dvui.enums.Backend = .raylib;
+const is_emscripten = @import("builtin").os.tag == .emscripten;
 
 pub const RaylibBackend = @This();
 pub const Context = *RaylibBackend;
@@ -28,12 +29,22 @@ frame_buffers: std.array_hash_map.Auto(u32, u32),
 fb_width: ?c_int = null,
 fb_height: ?c_int = null,
 ak_should_initialized: bool = dvui.accesskit_enabled,
+paste_requested: bool = false,
 
 mutex: std.Io.Mutex = .init,
 refreshing: bool = false,
 
-const vertexSource =
+// Required WebGL 2.0 support for emscripten.
+const vertexHeader = if (is_emscripten)
+    \\#version 300 es
+    \\precision highp float;
+else
     \\#version 330
+;
+
+const vertexSource =
+    vertexHeader ++
+    \\
     \\in vec3 vertexPosition;
     \\in vec2 vertexTexCoord;
     \\in vec4 vertexColor;
@@ -46,10 +57,19 @@ const vertexSource =
     \\    fragColor = vertexColor / 255.0;
     \\    gl_Position = mvp*vec4(vertexPosition, 1.0);
     \\}
+    ;
+
+// Required WebGL 2.0 support for emscripten.
+const fragHeader = if (is_emscripten)
+    \\#version 300 es
+    \\precision highp float;
+else
+    \\#version 330
 ;
 
 const fragSource =
-    \\#version 330
+    fragHeader ++
+    \\
     \\in vec2 fragTexCoord;
     \\in vec4 fragColor;
     \\out vec4 finalColor;
@@ -63,7 +83,7 @@ const fragSource =
     \\        finalColor = fragColor;
     \\    }
     \\}
-;
+    ;
 
 pub const InitOptions = struct {
     /// Io for backend and dvui.io
@@ -121,6 +141,11 @@ pub fn createWindow(options: InitOptions) void {
 
 pub fn begin(self: *RaylibBackend, arena: std.mem.Allocator) !void {
     self.arena = arena;
+
+    if (self.paste_requested) {
+        self.paste_requested = false;
+        _ = try dvui.currentWindow().addEventText(.{ .text = self.arena.dupe(u8, std.mem.span(c.GetClipboardText())) catch "Paste Error" });
+    }
 }
 
 pub fn end(_: *RaylibBackend) !void {}
@@ -146,12 +171,16 @@ pub fn init(io: std.Io, gpa: std.mem.Allocator) RaylibBackend {
             \\OS Window must be created before initializing dvui raylib backend.
         );
     }
+    const shader = c.LoadShaderFromMemory(vertexSource, fragSource);
+    if (!c.IsShaderValid(shader)) {
+        log.err("Failed to load builtin shader!", .{});
+    }
 
     return RaylibBackend{
         .io = io,
         .gpa = gpa,
         .frame_buffers = .empty,
-        .shader = c.LoadShaderFromMemory(vertexSource, fragSource),
+        .shader = shader,
         .VAO = @intCast(c.rlLoadVertexArray()),
     };
 }
@@ -318,11 +347,15 @@ pub fn drawClippedTriangles(self: *RaylibBackend, texture: ?dvui.Texture, vtx: [
     }
 }
 
-pub fn textureCreate(_: *RaylibBackend, pixels: [*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
-    if (options.format != .rgba_32) {
-        log.err("textureCreate currently only supports pixel format .rgba_32", .{});
+pub fn textureCreate(_: *RaylibBackend, maybe_pixels: ?[*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
+    if (options.format != .rgba_32 or options.resolveColorSpace() != .srgb) {
+        log.err("textureCreate currently only supports pixel format .rgba_32 with color space .srgb", .{});
         return dvui.Backend.TextureError.TextureCreate;
     }
+    const pixels = maybe_pixels orelse {
+        log.err("textureCreate currently requires `maybe_pixels != null`", .{});
+        return dvui.Backend.TextureError.TextureCreate;
+    };
 
     const texid = c.rlLoadTexture(pixels, @intCast(options.width), @intCast(options.height), c.PIXELFORMAT_UNCOMPRESSED_R8G8B8A8, 1);
     if (texid <= 0) return dvui.Backend.TextureError.TextureCreate;
@@ -347,12 +380,21 @@ pub fn textureCreate(_: *RaylibBackend, pixels: [*]const u8, options: dvui.Textu
         .repeat => c.rlTextureParameters(texid, c.RL_TEXTURE_WRAP_T, c.RL_TEXTURE_WRAP_REPEAT),
     }
 
-    return dvui.Texture{ .ptr = @ptrFromInt(texid), .width = options.width, .height = options.height, .format = options.format, .interpolation = options.interpolation, .wrap_u = options.wrap_u, .wrap_v = options.wrap_v };
+    return .{
+        .ptr = @ptrFromInt(texid),
+        .width = options.width,
+        .height = options.height,
+        .format = options.format,
+        .color_space = options.resolveColorSpace(),
+        .interpolation = options.interpolation,
+        .wrap_u = options.wrap_u,
+        .wrap_v = options.wrap_v,
+    };
 }
 
 pub fn textureCreateTarget(self: *RaylibBackend, options: dvui.Texture.CreateOptions) !dvui.TextureTarget {
-    if (options.format != .rgba_32) {
-        log.err("textureCreateTarget currently only supports pixel format .rgba_32", .{});
+    if (options.format != .rgba_32 or options.resolveColorSpace() != .srgb) {
+        log.err("textureCreateTarget currently only supports pixel format .rgba_32 with color space .srgb", .{});
         return dvui.Backend.TextureError.TextureCreate;
     }
 
@@ -398,7 +440,16 @@ pub fn textureCreateTarget(self: *RaylibBackend, options: dvui.Texture.CreateOpt
 
     try self.frame_buffers.put(self.gpa, texid, id);
 
-    const ret = dvui.TextureTarget{ .ptr = @ptrFromInt(texid), .width = options.width, .height = options.height, .format = options.format, .interpolation = options.interpolation, .wrap_u = options.wrap_u, .wrap_v = options.wrap_v };
+    const ret: dvui.TextureTarget = .{
+        .ptr = @ptrFromInt(texid),
+        .width = options.width,
+        .height = options.height,
+        .format = options.format,
+        .color_space = options.resolveColorSpace(),
+        .interpolation = options.interpolation,
+        .wrap_u = options.wrap_u,
+        .wrap_v = options.wrap_v,
+    };
     self.textureClearTarget(ret);
     return ret;
 }
@@ -489,8 +540,8 @@ pub fn textureDestroyTarget(self: *RaylibBackend, texture: dvui.Texture.Target) 
     }
 }
 
-pub fn clipboardText(_: *RaylibBackend) ![]const u8 {
-    return std.mem.span(c.GetClipboardText());
+pub fn clipboardPasteRequest(self: *RaylibBackend) !void {
+    self.paste_requested = true; // handled in begin()
 }
 
 pub fn clipboardTextSet(self: *RaylibBackend, text: []const u8) !void {

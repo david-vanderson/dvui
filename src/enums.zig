@@ -56,6 +56,8 @@ pub const TexturePixelFormat = enum {
     xrgb_32,
     bgrx_32,
     xbgr_32,
+    rgb_24,
+    bgr_24,
     rgba_8_8_8_8,
     argb_8_8_8_8,
     bgra_8_8_8_8,
@@ -64,14 +66,46 @@ pub const TexturePixelFormat = enum {
     xrgb_8_8_8_8,
     bgrx_8_8_8_8,
     xbgr_8_8_8_8,
-    fourcc_yv12,
-    fourcc_iyuv,
-    fourcc_yuy2,
-    fourcc_uyvy,
-    fourcc_yvyu,
 
-    pub fn pitchFactor(self: TexturePixelFormat) u32 {
-        return switch (self) {
+    /// YUV format, 2x2 chroma subsampling, 3 planes (Y, Cb, Cr)
+    yuv420p,
+    /// YUV format, 2x1 chroma subsampling, 3 planes (Y, Cb, Cr)
+    yuv422p,
+    /// YUV format, no chroma subsampling, 3 planes (Y, Cb, Cr)
+    yuv444p,
+
+    /// YUV format, 2x1 chroma subsampling, single-plane packed [Y0,Cb0,Y1,Cr0,...]
+    yuyv422,
+    /// YUV format, 2x1 chroma subsampling, single-plane packed [Y0,Cr0,Y1,Cb0,...]
+    yvyu422,
+    /// YUV format, 2x1 chroma subsampling, single-plane packed [Cb0,Y0,Cr0,Y1,...]
+    uyvy422,
+    /// YUV format, 2x1 chroma subsampling, single-plane packed [Cr0,Y0,Cb0,Y1,...]
+    vyuy422,
+
+    /// YUV format, 2x2 chroma subsampling, 2 planes ([Y0,Y1,...], [Cb0,Cr0,...])
+    nv12,
+    /// YUV format, 2x2 chroma subsampling, 2 planes ([Y0,Y1,...], [Cr0,Cb0,...])
+    nv21,
+};
+
+pub const TextureColorSpace = enum {
+    /// Non-linear RGB space as defined by IEC 61966-2-1:1999.
+    srgb,
+    /// Non-linear YUV space as defined by ITU-R BT.601, with limited-range components.
+    bt601_limited,
+    /// Non-linear YUV space as defined by ITU-R BT.601, with full-range components.
+    bt601_full,
+    /// Non-linear YUV space as defined by ITU-R BT.709, with limited-range components.
+    bt709_limited,
+    /// Non-linear YUV space as defined by ITU-R BT.709, with full-range components.
+    bt709_full,
+
+    pub const rgb_default: TextureColorSpace = .srgb;
+    pub const yuv_default: TextureColorSpace = .bt601_limited;
+
+    pub fn default(pixel_format: TexturePixelFormat) TextureColorSpace {
+        return switch (pixel_format) {
             .rgba_32,
             .argb_32,
             .bgra_32,
@@ -80,6 +114,8 @@ pub const TexturePixelFormat = enum {
             .xrgb_32,
             .bgrx_32,
             .xbgr_32,
+            .rgb_24,
+            .bgr_24,
             .rgba_8_8_8_8,
             .argb_8_8_8_8,
             .bgra_8_8_8_8,
@@ -88,16 +124,18 @@ pub const TexturePixelFormat = enum {
             .xrgb_8_8_8_8,
             .bgrx_8_8_8_8,
             .xbgr_8_8_8_8,
-            => 4,
+            => .rgb_default,
 
-            .fourcc_yv12,
-            .fourcc_iyuv,
-            => 1,
-
-            .fourcc_yuy2,
-            .fourcc_uyvy,
-            .fourcc_yvyu,
-            => 2,
+            .yuv420p,
+            .yuv422p,
+            .yuv444p,
+            .yuyv422,
+            .yvyu422,
+            .uyvy422,
+            .vyuy422,
+            .nv12,
+            .nv21,
+            => .yuv_default,
         };
     }
 };
@@ -151,11 +189,18 @@ pub const Keybind = struct {
     control: ?bool = null,
     alt: ?bool = null,
     command: ?bool = null,
+    altgr: ?bool = null,
     key: ?Key = null,
     also: ?[]const u8 = null,
 
-    pub fn format(self: *const Keybind, comptime _: []const u8, _: std.fmt.FormatOptions, writer: anytype) !void {
+    pub fn format(self: *const Keybind, writer: *std.Io.Writer) !void {
         var needs_space = false;
+        if (self.altgr) |ag| {
+            if (needs_space) try writer.writeByte(' ') else needs_space = true;
+            if (!ag) try writer.writeByte('!');
+            try writer.writeAll("altgr");
+        }
+
         if (self.control) |ctrl| {
             if (needs_space) try writer.writeByte(' ') else needs_space = true;
             if (!ctrl) try writer.writeByte('!');
@@ -196,11 +241,14 @@ pub const Mod = enum(u16) {
     lcontrol = 0b00000100,
     rcontrol = 0b00001000,
 
+    // on mac this is the option key
     lalt = 0b00010000,
     ralt = 0b00100000,
 
     lcommand = 0b01000000,
     rcommand = 0b10000000,
+
+    altgr = 0b100000000,
 
     // make non-exhaustive so that we can take combinations of the values
     _,
@@ -279,18 +327,19 @@ pub const Mod = enum(u16) {
         return ((kb.shift == null or kb.shift.? == self.shift()) and
             (kb.control == null or kb.control.? == self.control()) and
             (kb.alt == null or kb.alt.? == self.alt()) and
+            (kb.altgr == null or kb.altgr.? == self.has(.altgr)) and
             (kb.command == null or kb.command.? == self.command()));
     }
 
-    pub fn format(self: *const Mod, comptime _: []const u8, _: std.fmt.FormatOptions, writer: anytype) !void {
-        try writer.writeAll("Mod(");
+    pub fn format(self: *const Mod, writer: *std.Io.Writer) !void {
+        try writer.writeAll("mod(");
         var needs_separator = false;
 
         if (self.* == .none) {
             try writer.writeAll("none");
         } else {
             const mod_fields = comptime std.meta.fieldNames(Mod);
-            inline for (mod_fields[0..9]) |field_name| {
+            inline for (mod_fields[0..10]) |field_name| {
                 if (self.has(@field(Mod, field_name))) {
                     if (needs_separator) try writer.writeAll(", ") else needs_separator = true;
                     try writer.writeAll(field_name);
@@ -396,7 +445,7 @@ pub const Key = enum {
     right_alt,
     left_command,
     right_command,
-    menu,
+    menu, // querty: key between right alt and right ctrl
     num_lock,
     caps_lock,
     print,
@@ -425,10 +474,18 @@ pub const Key = enum {
     period,
     slash,
     grave,
+    altgr, // azerty: just right of space bar, sometimes called shift-3 or mode or modeswitch
+    exclaim, // azerty: just left of right shift
+    dollar, // azerty: 1 up, 1 left from enter
+    asterisk, // azerty: just above from enter
+    colon, // azerty: 2 left of right shift
+    less_than, // azerty: between altgr and left key
+    squared, // azerty: just left of the 1 key
+    plus, // norwegian: just right of the 0 key in the number row
 
     unknown,
 
-    /// True if the key is any shift/control/alt/command key.
+    /// True if the key is any shift/control/alt/command/altgr key.
     pub fn isModifier(self: Key) bool {
         switch (self) {
             .left_shift,
@@ -439,6 +496,7 @@ pub const Key = enum {
             .right_alt,
             .left_command,
             .right_command,
+            .altgr,
             => return true,
             else => return false,
         }

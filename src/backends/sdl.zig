@@ -1,4 +1,5 @@
 const std = @import("std");
+const assert = std.debug.assert;
 const builtin = @import("builtin");
 const dvui = @import("dvui");
 
@@ -42,6 +43,7 @@ cursor_last: dvui.enums.Cursor = .arrow,
 text_input_rect_last: ?dvui.Rect.Natural = null,
 cursor_backing: [cursor_enum_count]?*c.SDL_Cursor = @splat(null),
 cursor_backing_tried: [cursor_enum_count]bool = @splat(false),
+paste_requested: bool = false,
 
 manage_backend_tracking: dvui.Backend.Common.TrackManageBackend = .{},
 
@@ -1044,17 +1046,8 @@ pub fn sleep(self: *SDLBackend, ns: u64) void {
     std.Io.Clock.Duration.sleep(.{ .clock = .awake, .raw = .fromNanoseconds(ns) }, self.io) catch {};
 }
 
-pub fn clipboardText(self: *SDLBackend) ![]const u8 {
-    if (c.SDL_HasClipboardText() == (if (sdl3) false else 0)) return &.{};
-
-    const p = c.SDL_GetClipboardText();
-    defer c.SDL_free(p); // must free even on error
-
-    const str = std.mem.span(p);
-    // Log error, but don't fail the application
-    if (str.len == 0) logErr("SDL_GetClipboardText in clipboardText") catch {};
-
-    return try self.arena.dupe(u8, str);
+pub fn clipboardPasteRequest(self: *SDLBackend) !void {
+    self.paste_requested = true; // handled in begin()
 }
 
 pub fn clipboardTextSet(self: *SDLBackend, text: []const u8) !void {
@@ -1130,6 +1123,23 @@ pub fn begin(self: *SDLBackend, arena: std.mem.Allocator) !void {
         }), "SDL_SetRenderClipRect in begin");
     }
     self.manage_backend_tracking.reset_begin();
+
+    if (self.paste_requested) blk: {
+        self.paste_requested = false;
+        if (c.SDL_HasClipboardText() == (if (sdl3) false else 0)) break :blk;
+
+        const p = c.SDL_GetClipboardText();
+        defer c.SDL_free(p); // must free even on error
+
+        const str = std.mem.span(p);
+        // Log error, but don't fail the application
+        if (str.len == 0) {
+            logErr("SDL_GetClipboardText in clipboardText") catch {};
+            break :blk;
+        }
+
+        _ = try dvui.currentWindow().addEventText(.{ .text = self.arena.dupe(u8, str) catch "Paste Error" });
+    }
 }
 
 pub fn clearWindow(self: *SDLBackend) !void {
@@ -1385,6 +1395,9 @@ pub fn pixelFormatToSdl(format: dvui.enums.TexturePixelFormat) ?u32 {
         .bgrx_32 => c.SDL_PIXELFORMAT_BGRX32,
         .xbgr_32 => c.SDL_PIXELFORMAT_XBGR32,
 
+        .rgb_24 => c.SDL_PIXELFORMAT_RGB24,
+        .bgr_24 => c.SDL_PIXELFORMAT_BGR24,
+
         .rgba_8_8_8_8 => c.SDL_PIXELFORMAT_RGBA8888,
         .argb_8_8_8_8 => c.SDL_PIXELFORMAT_ARGB8888,
         .bgra_8_8_8_8 => c.SDL_PIXELFORMAT_BGRA8888,
@@ -1395,79 +1408,324 @@ pub fn pixelFormatToSdl(format: dvui.enums.TexturePixelFormat) ?u32 {
         .bgrx_8_8_8_8 => c.SDL_PIXELFORMAT_BGRX8888,
         .xbgr_8_8_8_8 => c.SDL_PIXELFORMAT_XBGR8888,
 
-        .fourcc_yv12 => c.SDL_PIXELFORMAT_YV12,
-        .fourcc_iyuv => c.SDL_PIXELFORMAT_IYUV,
-        .fourcc_yuy2 => c.SDL_PIXELFORMAT_YUY2,
-        .fourcc_uyvy => c.SDL_PIXELFORMAT_UYVY,
-        .fourcc_yvyu => c.SDL_PIXELFORMAT_YVYU,
+        .yuv420p => c.SDL_PIXELFORMAT_IYUV,
+        .yuv422p => null, // your guess is as good as mine as to why SDL supports planar 4:4:4 but not the much more common planar 4:2:2
+        .yuv444p => if (sdl3 and false) c.SDL_PIXELFORMAT_I444 else null, // TODO: remove the "and false" once we upgrade to SDL 3.6
+
+        .yuyv422 => c.SDL_PIXELFORMAT_YUY2,
+        .yvyu422 => c.SDL_PIXELFORMAT_YVYU,
+        .uyvy422 => c.SDL_PIXELFORMAT_UYVY,
+        .vyuy422 => null, // I also have no idea why SDL only exposes 3 of the 4 packed 4:2:2 layouts
+
+        .nv12 => c.SDL_PIXELFORMAT_NV12,
+        .nv21 => c.SDL_PIXELFORMAT_NV21,
     };
 }
 
-pub fn textureCreate(self: *SDLBackend, pixels: [*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
-    if (!sdl3) switch (options.interpolation) {
-        .nearest => _ = c.SDL_SetHint(c.SDL_HINT_RENDER_SCALE_QUALITY, "nearest"),
-        .linear => _ = c.SDL_SetHint(c.SDL_HINT_RENDER_SCALE_QUALITY, "linear"),
+fn colorSpaceToSdl(color_space: dvui.enums.TextureColorSpace) ?u32 {
+    return switch (color_space) {
+        .srgb => c.SDL_COLORSPACE_SRGB,
+        .bt601_limited => c.SDL_COLORSPACE_BT601_LIMITED,
+        .bt601_full => c.SDL_COLORSPACE_BT601_FULL,
+        .bt709_limited => c.SDL_COLORSPACE_BT709_LIMITED,
+        .bt709_full => c.SDL_COLORSPACE_BT709_FULL,
     };
-
-    const sdl_format = pixelFormatToSdl(options.format) orelse {
-        log.err("pixel format {} not supported", .{options.format});
-        return dvui.Backend.TextureError.NotImplemented;
-    };
-
-    const surface = if (sdl3)
-        c.SDL_CreateSurfaceFrom(
-            @as(c_int, @intCast(options.width)),
-            @as(c_int, @intCast(options.height)),
-            @as(c.SDL_PixelFormat, @intCast(sdl_format)),
-            @constCast(pixels),
-            @as(c_int, @intCast(options.width * options.format.pitchFactor())),
-        ) orelse return logErr("SDL_CreateSurfaceFrom in textureCreate")
-    else
-        c.SDL_CreateRGBSurfaceWithFormatFrom(
-            @constCast(pixels),
-            @as(c_int, @intCast(options.width)),
-            @as(c_int, @intCast(options.height)),
-            32,
-            @as(c_int, @intCast(options.width * options.format.pitchFactor())),
-            sdl_format,
-        ) orelse return logErr("SDL_CreateRGBSurfaceWithFormatFrom in textureCreate");
-
-    defer if (sdl3) c.SDL_DestroySurface(surface) else c.SDL_FreeSurface(surface);
-
-    const texture = c.SDL_CreateTextureFromSurface(self.renderer, surface) orelse return logErr("SDL_CreateTextureFromSurface in textureCreate");
-    errdefer c.SDL_DestroyTexture(texture);
-
-    if (sdl3) try toErr(switch (options.interpolation) {
-        .nearest => c.SDL_SetTextureScaleMode(texture, c.SDL_SCALEMODE_NEAREST),
-        .linear => c.SDL_SetTextureScaleMode(texture, c.SDL_SCALEMODE_LINEAR),
-    }, "SDL_SetTextureScaleMode in textureCreates");
-
-    const pma_blend = c.SDL_ComposeCustomBlendMode(c.SDL_BLENDFACTOR_ONE, c.SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, c.SDL_BLENDOPERATION_ADD, c.SDL_BLENDFACTOR_ONE, c.SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, c.SDL_BLENDOPERATION_ADD);
-    try toErr(c.SDL_SetTextureBlendMode(texture, pma_blend), "SDL_SetTextureBlendMode in textureCreate");
-    return dvui.Texture{ .ptr = texture, .width = options.width, .height = options.height, .format = options.format, .interpolation = options.interpolation, .wrap_u = options.wrap_u, .wrap_v = options.wrap_v };
 }
 
-pub fn textureUpdate(_: *SDLBackend, texture: dvui.Texture, pixels: [*]const u8) !void {
+pub fn textureCreate(self: *SDLBackend, maybe_pixels: ?[*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
+    const texture: dvui.Texture = try self.createTexture(options, c.SDL_TEXTUREACCESS_STATIC);
+    errdefer self.textureDestroy(texture);
+    if (maybe_pixels) |pixels| try self.updateTexturePacked(texture, null, pixels);
+    return texture;
+}
+
+pub fn textureUpdate(self: *SDLBackend, texture: dvui.Texture, pixels: [*]const u8) !void {
+    try self.updateTexturePacked(texture, null, pixels);
+}
+
+pub fn textureUpdateSubRect(self: *SDLBackend, texture: dvui.Texture, pixels: [*]const u8, x: u32, y: u32, w: u32, h: u32) !void {
+    try self.updateTexturePacked(texture, &.{
+        .x = @intCast(x),
+        .y = @intCast(y),
+        .w = @intCast(w),
+        .h = @intCast(h),
+    }, pixels);
+}
+
+pub fn textureUpdatePlanar(self: *SDLBackend, texture: dvui.Texture, planes: []const dvui.Texture.PlaneUpdate) !void {
+    switch (texture.format) {
+        .rgba_32,
+        .argb_32,
+        .bgra_32,
+        .abgr_32,
+        .rgbx_32,
+        .xrgb_32,
+        .bgrx_32,
+        .xbgr_32,
+        .rgba_8_8_8_8,
+        .argb_8_8_8_8,
+        .bgra_8_8_8_8,
+        .abgr_8_8_8_8,
+        .rgbx_8_8_8_8,
+        .xrgb_8_8_8_8,
+        .bgrx_8_8_8_8,
+        .xbgr_8_8_8_8,
+        => {
+            assert(planes.len == 1);
+            try self.updateSinglePlaneTexture(texture, .@"4", null, .{
+                .data = planes[0].pixels,
+                .pitch = planes[0].stride,
+            });
+        },
+
+        .rgb_24,
+        .bgr_24,
+        => {
+            assert(planes.len == 1);
+            try self.updateSinglePlaneTexture(texture, .@"1", null, .{
+                .data = planes[0].pixels,
+                .pitch = planes[0].stride,
+            });
+        },
+
+        .yuv420p,
+        .yuv422p,
+        .yuv444p,
+        => {
+            assert(planes.len == 3);
+            try updatePlanarYuvTexture(texture, null, .{
+                .data0 = planes[0].pixels,
+                .pitch0 = planes[0].stride,
+                .data1 = planes[1].pixels,
+                .pitch1 = planes[1].stride,
+                .data2 = planes[2].pixels,
+                .pitch2 = planes[2].stride,
+            });
+        },
+
+        .yuyv422,
+        .yvyu422,
+        .uyvy422,
+        .vyuy422,
+        => {
+            assert(planes.len == 1);
+            try self.updateSinglePlaneTexture(texture, .@"2", null, .{
+                .data = planes[0].pixels,
+                .pitch = planes[0].stride,
+            });
+        },
+
+        .nv12,
+        .nv21,
+        => {
+            assert(planes.len == 2);
+            try updateNvTexture(texture, null, .{
+                .data0 = planes[0].pixels,
+                .pitch0 = planes[0].stride,
+                .data1 = planes[1].pixels,
+                .pitch1 = planes[1].stride,
+            });
+        },
+    }
+}
+
+fn updateTexturePacked(self: *SDLBackend, texture: dvui.Texture, rect: ?*const c.SDL_Rect, pixels: [*]const u8,) !void {
+    const off_x: u32 = if (rect) |r| @intCast(r.x) else 0;
+    const off_y: u32 = if (rect) |r| @intCast(r.y) else 0;
+    switch (texture.format) {
+        .rgba_32,
+        .argb_32,
+        .bgra_32,
+        .abgr_32,
+        .rgbx_32,
+        .xrgb_32,
+        .bgrx_32,
+        .xbgr_32,
+        .rgba_8_8_8_8,
+        .argb_8_8_8_8,
+        .bgra_8_8_8_8,
+        .abgr_8_8_8_8,
+        .rgbx_8_8_8_8,
+        .xrgb_8_8_8_8,
+        .bgrx_8_8_8_8,
+        .xbgr_8_8_8_8,
+        => return self.updateSinglePlaneTexture(texture, .@"4", rect, .{
+            .data = pixels + (off_y * texture.width + off_x) * 4,
+            .pitch = texture.width * 4,
+        }),
+
+        .rgb_24,
+        .bgr_24,
+        => return self.updateSinglePlaneTexture(texture, .@"1", rect, .{
+            .data = pixels + (off_y * texture.width + off_x) * 3,
+            .pitch = texture.width * 3,
+        }),
+
+        .yuv420p => {
+            // TODO: handle rects. Because of chroma subsampling we can probably only update at even
+            // coordinates, so we may need to expand the rect by up to 1 pixel in each direction.
+            const w = texture.width;
+            const h = texture.height;
+            const w2 = @divCeil(w, 2);
+            const h2 = @divCeil(h, 2);
+            return updatePlanarYuvTexture(texture, null, .{
+                .data0 = pixels,
+                .pitch0 = w,
+                .data1 = pixels + w * h,
+                .pitch1 = w2,
+                .data2 = pixels + w * h + w2 * h2,
+                .pitch2 = w2,
+            });
+        },
+
+        .yuv422p => {
+            // TODO: handle rects. Because of chroma subsampling we can probably only update at even
+            // coordinates, so we may need to expand the rect by up to 1 pixel in each direction.
+            const w: usize = texture.width;
+            const h: usize = texture.height;
+            const w2 = @divCeil(w, 2);
+            return updatePlanarYuvTexture(texture, null, .{
+                .data0 = pixels,
+                .pitch0 = w,
+                .data1 = pixels + w * h,
+                .pitch1 = w2,
+                .data2 = pixels + w * h + w2 * h,
+                .pitch2 = w2,
+            });
+        },
+
+        .yuv444p => {
+            // Rects are easy in this format because it isn't subsampled so we can update
+            // odd-numbered subrects without problems.
+            const w: usize = texture.width;
+            const h: usize = texture.height;
+            return updatePlanarYuvTexture(texture, rect, .{
+                .data0 = pixels + (off_y * texture.width + off_x),
+                .pitch0 = w,
+                .data1 = pixels + w * h + (off_y * w + off_x),
+                .pitch1 = w,
+                .data2 = pixels + w * h * 2 + (off_y * w + off_x),
+                .pitch2 = w,
+            });
+        },
+
+        .yuyv422,
+        .yvyu422,
+        .uyvy422,
+        .vyuy422,
+        => {
+            // TODO: handle rects. Because of chroma subsampling we can probably only update at even
+            // coordinates, so we may need to expand the rect by up to 1 pixel in each direction.
+            return self.updateSinglePlaneTexture(texture, .@"2", null, .{
+                .data = pixels,
+                .pitch = @as(usize, texture.width) * 2,
+            });
+        },
+
+        .nv12,
+        .nv21,
+        => {
+            // TODO: handle rects. Because of chroma subsampling we can probably only update at even
+            // coordinates, so we may need to expand the rect by up to 1 pixel in each direction.
+            return updateNvTexture(texture, null, .{
+                .data0 = pixels,
+                .pitch0 = texture.width,
+                .data1 = pixels + texture.width * texture.height,
+                .pitch1 = texture.width,
+            });
+        },
+    }
+}
+fn updateSinglePlaneTexture(
+    self: *SDLBackend,
+    texture: dvui.Texture,
+    need_alignment: std.mem.Alignment,
+    rect: ?*const c.SDL_Rect,
+    plane: struct { data: [*]const u8, pitch: usize },
+) !void {
+    // Unfortunately SDL has alignment requirements on single-plane texture data which DVUI's API
+    // does not have, so the given pixel data may be unaligned, in which case we need to copy it
+    // into an aligned buffer.
+    const data: [*]const u8, const pitch: usize = aligned_plane: {
+        if (need_alignment.check(@intFromPtr(plane.data)) and need_alignment.check(plane.pitch)) {
+            break :aligned_plane .{ plane.data, plane.pitch };
+        }
+
+        const height: u32 = if (rect) |r| @intCast(r.h) else texture.height;
+        const aligned_pitch = need_alignment.forward(plane.pitch);
+        const aligned_len = aligned_pitch * height;
+
+        assert(need_alignment.compare(.lte, .@"4"));
+        const aligned_buf = try self.arena.alignedAlloc(u8, .@"4", aligned_len);
+
+        for (0..height) |y| {
+            @memcpy(
+                aligned_buf[y * aligned_pitch ..][0..plane.pitch],
+                plane.data[y * plane.pitch ..][0..plane.pitch],
+            );
+            // We can just leave the padding bytes at `[plane.pitch..aligned_pitch]` undefined; SDL
+            // isn't going to read them.
+        }
+
+        break :aligned_plane .{ aligned_buf.ptr, aligned_pitch };
+    };
     const tx: *c.SDL_Texture = @ptrCast(@alignCast(texture.ptr));
-    try updateTexture(tx, null, pixels, texture.width * texture.format.pitchFactor());
+    if (c.SDL_UpdateTexture(tx, rect, data, @intCast(pitch)) != SDL_SUCCESS) {
+        return error.TextureUpdate;
+    }
 }
-
-pub fn textureUpdateSubRect(_: *SDLBackend, texture: dvui.Texture, pixels: [*]const u8, x: u32, y: u32, w: u32, h: u32) !void {
+fn updateNvTexture(texture: dvui.Texture, rect: ?*const c.SDL_Rect, planes: struct {
+    data0: [*]const u8,
+    pitch0: usize,
+    data1: [*]const u8,
+    pitch1: usize,
+}) !void {
     const tx: *c.SDL_Texture = @ptrCast(@alignCast(texture.ptr));
-    const pitch_factor: usize = texture.format.pitchFactor();
-    const row_pitch: usize = @as(usize, texture.width) * pitch_factor;
-    const offset: usize = @as(usize, y) * row_pitch + @as(usize, x) * pitch_factor;
-    const rect: c.SDL_Rect = .{ .x = @intCast(x), .y = @intCast(y), .w = @intCast(w), .h = @intCast(h) };
-    try updateTexture(tx, &rect, pixels + offset, row_pitch);
+    if (c.SDL_UpdateNVTexture(
+        tx,
+        rect,
+        planes.data0,
+        @intCast(planes.pitch0),
+        planes.data1,
+        @intCast(planes.pitch1),
+    ) != SDL_SUCCESS) {
+        return error.TextureUpdate;
+    }
 }
-
-fn updateTexture(tx: *c.SDL_Texture, rect: ?*const c.SDL_Rect, pixels: [*]const u8, pitch: usize) !void {
-    // SDL3 returns bool, SDL2 returns 0 on success.
-    const ok = if (sdl3) c.SDL_UpdateTexture(tx, rect, pixels, @intCast(pitch)) else c.SDL_UpdateTexture(tx, rect, pixels, @intCast(pitch)) == 0;
-    if (!ok) return error.TextureUpdate;
+fn updatePlanarYuvTexture(texture: dvui.Texture, rect: ?*const c.SDL_Rect, planes: struct {
+    data0: [*]const u8,
+    pitch0: usize,
+    data1: [*]const u8,
+    pitch1: usize,
+    data2: [*]const u8,
+    pitch2: usize,
+}) !void {
+    const tx: *c.SDL_Texture = @ptrCast(@alignCast(texture.ptr));
+    if (c.SDL_UpdateYUVTexture(
+        tx,
+        rect,
+        planes.data0,
+        @intCast(planes.pitch0),
+        planes.data1,
+        @intCast(planes.pitch1),
+        planes.data2,
+        @intCast(planes.pitch2),
+    ) != SDL_SUCCESS) {
+        return error.TextureUpdate;
+    }
 }
 
 pub fn textureCreateTarget(self: *SDLBackend, options: dvui.Texture.CreateOptions) !dvui.TextureTarget {
+    const texture: dvui.Texture.Target = .cast(try self.createTexture(options, c.SDL_TEXTUREACCESS_TARGET));
+    errdefer self.textureDestroyTarget(texture);
+    self.textureClearTarget(texture);
+    return texture;
+}
+fn createTexture(
+    self: *SDLBackend,
+    options: dvui.Texture.CreateOptions,
+    access: c.SDL_TextureAccess,
+) !dvui.Texture {
     if (!sdl3) switch (options.interpolation) {
         .nearest => _ = c.SDL_SetHint(c.SDL_HINT_RENDER_SCALE_QUALITY, "nearest"),
         .linear => _ = c.SDL_SetHint(c.SDL_HINT_RENDER_SCALE_QUALITY, "linear"),
@@ -1478,30 +1736,81 @@ pub fn textureCreateTarget(self: *SDLBackend, options: dvui.Texture.CreateOption
         return dvui.Backend.TextureError.NotImplemented;
     };
 
-    const texture = c.SDL_CreateTexture(
-        self.renderer,
-        if (comptime sdl3) @as(c.SDL_PixelFormat, @intCast(sdl_format)) else sdl_format,
-        c.SDL_TEXTUREACCESS_TARGET,
-        @intCast(options.width),
-        @intCast(options.height),
-    ) orelse return logErr("SDL_CreateTexture in textureCreateTarget");
+    const texture = if (sdl3) texture: {
+        const sdl_color_space = colorSpaceToSdl(options.resolveColorSpace()) orelse {
+            log.err("color space {} not supported", .{options.resolveColorSpace()});
+            return dvui.Backend.TextureError.NotImplemented;
+        };
+        const props = c.SDL_CreateProperties();
+        defer c.SDL_DestroyProperties(props);
+        try toErr(
+            c.SDL_SetNumberProperty(props, c.SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER, @intCast(sdl_format)),
+            "SDL_SetNumberProperty(SDL_PROP_TEXTURE_CREATE_FORMAT_NUMBER)",
+        );
+        try toErr(
+            c.SDL_SetNumberProperty(props, c.SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER, @intCast(sdl_color_space)),
+            "SDL_SetNumberProperty(SDL_PROP_TEXTURE_CREATE_COLORSPACE_NUMBER)",
+        );
+        try toErr(
+            c.SDL_SetNumberProperty(props, c.SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER, access),
+            "SDL_SetNumberProperty(SDL_PROP_TEXTURE_CREATE_ACCESS_NUMBER)",
+        );
+        try toErr(
+            c.SDL_SetNumberProperty(props, c.SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER, @intCast(options.width)),
+            "SDL_SetNumberProperty(SDL_PROP_TEXTURE_CREATE_WIDTH_NUMBER)",
+        );
+        try toErr(
+            c.SDL_SetNumberProperty(props, c.SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER, @intCast(options.height)),
+            "SDL_SetNumberProperty(SDL_PROP_TEXTURE_CREATE_HEIGHT_NUMBER)",
+        );
+        break :texture c.SDL_CreateTextureWithProperties(self.renderer, props) orelse {
+            return logErr("SDL_CreateTextureWithProperties in createTexture");
+        };
+    } else texture: {
+        if (options.resolveColorSpace() != dvui.enums.TextureColorSpace.default(options.format)) {
+            log.err("color space {} not supported for pixel format {}", .{ options.resolveColorSpace(), options.format });
+            return dvui.Backend.TextureError.NotImplemented;
+        }
+        break :texture c.SDL_CreateTexture(
+            self.renderer,
+            sdl_format,
+            @intCast(access),
+            @intCast(options.width),
+            @intCast(options.height),
+        ) orelse {
+            return logErr("SDL_CreateTexture in createTexture");
+        };
+    };
     errdefer c.SDL_DestroyTexture(texture);
 
     if (sdl3) try toErr(switch (options.interpolation) {
         .nearest => c.SDL_SetTextureScaleMode(texture, c.SDL_SCALEMODE_NEAREST),
         .linear => c.SDL_SetTextureScaleMode(texture, c.SDL_SCALEMODE_LINEAR),
-    }, "SDL_SetTextureScaleMode in textureCreates");
+    }, "SDL_SetTextureScaleMode in createTexture");
 
-    const pma_blend = c.SDL_ComposeCustomBlendMode(c.SDL_BLENDFACTOR_ONE, c.SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, c.SDL_BLENDOPERATION_ADD, c.SDL_BLENDFACTOR_ONE, c.SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA, c.SDL_BLENDOPERATION_ADD);
+    const pma_blend = c.SDL_ComposeCustomBlendMode(
+        c.SDL_BLENDFACTOR_ONE,
+        c.SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
+        c.SDL_BLENDOPERATION_ADD,
+        c.SDL_BLENDFACTOR_ONE,
+        c.SDL_BLENDFACTOR_ONE_MINUS_SRC_ALPHA,
+        c.SDL_BLENDOPERATION_ADD,
+    );
     try toErr(
         c.SDL_SetTextureBlendMode(texture, pma_blend),
-        "SDL_SetTextureBlendMode in textureCreateTarget",
+        "SDL_SetTextureBlendMode in createTexture",
     );
-    //try toErr(c.SDL_SetTextureBlendMode(texture, c.SDL_BLENDMODE_BLEND), "SDL_SetTextureBlendMode in textureCreateTarget",);
 
-    const tex = dvui.TextureTarget{ .ptr = texture, .width = options.width, .height = options.height, .format = options.format, .interpolation = options.interpolation, .wrap_u = .clamp, .wrap_v = .clamp };
-    self.textureClearTarget(tex);
-    return tex;
+    return .{
+        .ptr = texture,
+        .width = options.width,
+        .height = options.height,
+        .format = options.format,
+        .color_space = options.resolveColorSpace(),
+        .interpolation = options.interpolation,
+        .wrap_u = options.wrap_u,
+        .wrap_v = options.wrap_v,
+    };
 }
 
 pub fn textureClearTarget(self: *SDLBackend, texture: dvui.TextureTarget) void {
@@ -1551,14 +1860,14 @@ pub fn textureBlend(_: *SDLBackend, texture: dvui.Texture, blend: dvui.Backend.T
 pub fn readPixels(self: *SDLBackend, rect: dvui.Rect.Physical, pixels_out: [*]u8) !void {
     if (!sdl3) return dvui.Backend.TextureError.TextureRead;
     const r: c.SDL_Rect = .{ .x = @intFromFloat(rect.x), .y = @intFromFloat(rect.y), .w = @intFromFloat(rect.w), .h = @intFromFloat(rect.h) };
-    var surface: *c.SDL_Surface = c.SDL_RenderReadPixels(self.renderer, &r) orelse
-        logErr("SDL_RenderReadPixels in readPixels") catch
+    var surface: *c.SDL_Surface = (c.SDL_RenderReadPixels(self.renderer, &r) orelse
+        logErr("SDL_RenderReadPixels in readPixels")) catch
         return dvui.Backend.TextureError.TextureRead;
     defer c.SDL_DestroySurface(surface);
     if (surface.*.w != r.w or surface.*.h != r.h) return dvui.Backend.TextureError.TextureRead;
     if (surface.*.format != c.SDL_PIXELFORMAT_ABGR8888) {
-        const converted = c.SDL_ConvertSurface(surface, c.SDL_PIXELFORMAT_ABGR8888) orelse
-            logErr("SDL_ConvertSurface in readPixels") catch
+        const converted = (c.SDL_ConvertSurface(surface, c.SDL_PIXELFORMAT_ABGR8888) orelse
+            logErr("SDL_ConvertSurface in readPixels")) catch
             return dvui.Backend.TextureError.TextureRead;
         c.SDL_DestroySurface(surface);
         surface = converted;
@@ -1582,8 +1891,8 @@ pub fn textureReadTarget(self: *SDLBackend, texture: dvui.TextureTarget, pixels_
             "SDL_SetRenderTarget in textureReadTarget",
         ) catch log.err("Could not reset render target", .{});
 
-        var surface: *c.SDL_Surface = c.SDL_RenderReadPixels(self.renderer, null) orelse
-            logErr("SDL_RenderReadPixels in textureReadTarget") catch
+        var surface: *c.SDL_Surface = (c.SDL_RenderReadPixels(self.renderer, null) orelse
+            logErr("SDL_RenderReadPixels in textureReadTarget")) catch
             return dvui.Backend.TextureError.TextureRead;
         defer c.SDL_DestroySurface(surface);
 
@@ -1597,8 +1906,8 @@ pub fn textureReadTarget(self: *SDLBackend, texture: dvui.TextureTarget, pixels_
 
         // TODO: most common format is RGBA8888, doing conversion during copy to pixels_out should be faster
         if (surface.*.format != c.SDL_PIXELFORMAT_ABGR8888) {
-            surface = c.SDL_ConvertSurface(surface, c.SDL_PIXELFORMAT_ABGR8888) orelse
-                logErr("SDL_ConvertSurface in textureReadTarget") catch
+            surface = (c.SDL_ConvertSurface(surface, c.SDL_PIXELFORMAT_ABGR8888) orelse
+                logErr("SDL_ConvertSurface in textureReadTarget")) catch
                 return dvui.Backend.TextureError.TextureRead;
         }
         @memcpy(pixels_out[0 .. texture.width * texture.height * 4], @as(?[*]u8, @ptrCast(surface.*.pixels)).?[0 .. texture.width * texture.height * 4]);
@@ -1838,7 +2147,11 @@ pub fn addEvent(self: *SDLBackend, win: *dvui.Window, event: c.SDL_Event) !bool 
                 return false;
             }
 
-            return try win.addEventMouseButton(SDL_mouse_button_to_dvui(event.button.button), .press);
+            return try win.addEventPointer(.{
+                .button = SDL_mouse_button_to_dvui(event.button.button),
+                .action = .press,
+                .clicks = event.button.clicks,
+            });
         },
         if (sdl3) c.SDL_EVENT_MOUSE_BUTTON_UP else c.SDL_MOUSEBUTTONUP => {
             const touch = event.motion.which == c.SDL_TOUCH_MOUSEID;
@@ -1853,7 +2166,11 @@ pub fn addEvent(self: *SDLBackend, win: *dvui.Window, event: c.SDL_Event) !bool 
                 return false;
             }
 
-            return try win.addEventMouseButton(SDL_mouse_button_to_dvui(event.button.button), .release);
+            return try win.addEventPointer(.{
+                .button = SDL_mouse_button_to_dvui(event.button.button),
+                .action = .release,
+                .clicks = event.button.clicks,
+            });
         },
         if (sdl3) c.SDL_EVENT_MOUSE_WHEEL else c.SDL_MOUSEWHEEL => {
             // .precise added in 2.0.18
@@ -2090,8 +2407,17 @@ pub fn SDL_keymod_to_dvui(keymod: u16) dvui.enums.Mod {
     if (keymod & (if (sdl3) c.SDL_KMOD_RALT else c.KMOD_RALT) > 0) m |= @backingInt(dvui.enums.Mod.ralt);
     if (keymod & (if (sdl3) c.SDL_KMOD_LGUI else c.KMOD_LGUI) > 0) m |= @backingInt(dvui.enums.Mod.lcommand);
     if (keymod & (if (sdl3) c.SDL_KMOD_RGUI else c.KMOD_RGUI) > 0) m |= @backingInt(dvui.enums.Mod.rcommand);
+    if (keymod & (if (sdl3) c.SDL_KMOD_MODE else c.KMOD_MODE) > 0) m |= @backingInt(dvui.enums.Mod.altgr);
 
     return @as(dvui.enums.Mod, @fromBackingInt(@intCast(m)));
+}
+
+test "SDL plus key is distinct from equals and keypad plus" {
+    try std.testing.expectEqual(dvui.enums.Key.equal, SDL_keysym_to_dvui(c.SDLK_EQUALS));
+    try std.testing.expectEqual(dvui.enums.Key.kp_add, SDL_keysym_to_dvui(c.SDLK_KP_PLUS));
+    try std.testing.expectEqual(dvui.enums.Key.minus, SDL_keysym_to_dvui(c.SDLK_MINUS));
+    try std.testing.expect(SDL_keymod_to_dvui(if (sdl3) c.SDL_KMOD_LSHIFT else c.KMOD_LSHIFT).shift());
+    try std.testing.expectEqualStrings("plus", @tagName(SDL_keysym_to_dvui(c.SDLK_PLUS)));
 }
 
 pub fn SDL_keysym_to_dvui(keysym: i32) dvui.enums.Key {
@@ -2175,7 +2501,7 @@ pub fn SDL_keysym_to_dvui(keysym: i32) dvui.enums.Key {
         c.SDLK_RALT => .right_alt,
         c.SDLK_LGUI => .left_command,
         c.SDLK_RGUI => .right_command,
-        c.SDLK_MENU => .menu,
+        c.SDLK_APPLICATION => .menu,
         c.SDLK_NUMLOCKCLEAR => .num_lock,
         c.SDLK_CAPSLOCK => .caps_lock,
         c.SDLK_PRINTSCREEN => .print,
@@ -2194,6 +2520,7 @@ pub fn SDL_keysym_to_dvui(keysym: i32) dvui.enums.Key {
         c.SDLK_BACKSPACE => .backspace,
         c.SDLK_SPACE => .space,
         c.SDLK_MINUS => .minus,
+        c.SDLK_PLUS => .plus,
         c.SDLK_EQUALS => .equal,
         c.SDLK_LEFTBRACKET => .left_bracket,
         c.SDLK_RIGHTBRACKET => .right_bracket,
@@ -2204,9 +2531,16 @@ pub fn SDL_keysym_to_dvui(keysym: i32) dvui.enums.Key {
         c.SDLK_PERIOD => .period,
         c.SDLK_SLASH => .slash,
         if (sdl3) c.SDLK_GRAVE else c.SDLK_BACKQUOTE => .grave,
+        c.SDLK_MODE => .altgr,
+        c.SDLK_EXCLAIM => .exclaim,
+        c.SDLK_DOLLAR => .dollar,
+        c.SDLK_ASTERISK => .asterisk,
+        c.SDLK_COLON => .colon,
+        c.SDLK_LESS => .less_than,
+        c.SDLK_THOUSANDSSEPARATOR => .squared,
 
         else => blk: {
-            log.debug("SDL_keysym_to_dvui unknown keysym {d}", .{keysym});
+            log.debug("SDL_keysym_to_dvui unknown keysym {d} \"{s}\"", .{ keysym, c.SDL_GetKeyName(@intCast(keysym)) });
             break :blk .unknown;
         },
     };

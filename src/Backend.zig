@@ -100,8 +100,8 @@ pub fn drawClippedTriangles(self: Backend, texture: ?dvui.Texture, vtx: []const 
 
 /// Create a `dvui.Texture` from premultiplied alpha `pixels` in RGBA.  The
 /// returned pointer is what will later be passed to `drawClippedTriangles`.
-pub fn textureCreate(self: Backend, pixels: [*]const u8, options: dvui.Texture.CreateOptions) TextureError!dvui.Texture {
-    return self.renderer().textureCreate(pixels, options);
+pub fn textureCreate(self: Backend, maybe_pixels: ?[*]const u8, options: dvui.Texture.CreateOptions) TextureError!dvui.Texture {
+    return self.renderer().textureCreate(maybe_pixels, options);
 }
 
 /// Update a `dvui.Texture` from premultiplied alpha `pixels` in RGBA.  The
@@ -124,6 +124,13 @@ pub fn textureUpdateSubRect(self: Backend, texture: dvui.Texture, pixels: [*]con
     }
 }
 
+/// See `dvui.Texture.updatePlanar`.
+pub fn textureUpdatePlanar(self: Backend, texture: dvui.Texture, planes: []const dvui.Texture.PlaneUpdate) TextureError!void {
+    if (comptime !@hasDecl(Implementation, "textureUpdatePlanar")) return TextureError.NotImplemented else {
+        return self.impl.textureUpdatePlanar(texture, planes);
+    }
+}
+
 /// Destroy `texture` made with `textureCreate`. After this call, this texture
 /// pointer will not be used by dvui.
 pub fn textureDestroy(self: Backend, texture: dvui.Texture) void {
@@ -131,10 +138,34 @@ pub fn textureDestroy(self: Backend, texture: dvui.Texture) void {
     return self.renderer().textureDestroy(texture);
 }
 
-/// Create a `dvui.Texture` that can be rendered to with `renderTarget`.  The
+/// Create a `dvui.Texture.Target` that can be rendered to with `renderTarget`.  The
 /// returned pointer is what will later be passed to `drawClippedTriangles`.
+///
+/// Texture will be initialized to all transparent black pixels (all zeros).
 pub fn textureCreateTarget(self: Backend, options: dvui.Texture.CreateOptions) TextureError!dvui.TextureTarget {
     return self.renderer().textureCreateTarget(options);
+}
+
+/// True if the backend threw this texture away, and usage code must generate a
+/// new texture.  The old texture does not need to be destroyed.
+///
+/// On web this can happen in a background browser tab, especially on mobile
+/// (js event "webglcontextlost").
+pub fn textureLost(self: Backend, texture: dvui.Texture) bool {
+    if (comptime @hasDecl(Implementation, "textureLost")) {
+        return self.impl.textureLost(texture);
+    } else {
+        return false;
+    }
+}
+
+/// Same as `textureLost` for texture targets.
+pub fn textureLostTarget(self: Backend, texture: dvui.TextureTarget) bool {
+    if (comptime @hasDecl(Implementation, "textureLostTarget")) {
+        return self.impl.textureLostTarget(texture);
+    } else {
+        return false;
+    }
 }
 
 /// Whether the backend can read back a rectangle of the current render target — see
@@ -169,8 +200,8 @@ pub fn textureReadTarget(self: Backend, texture: dvui.TextureTarget, pixels_out:
     return self.renderer().textureReadTarget(texture, pixels_out);
 }
 
-/// Destroy `texture` made with `Target.Create`. After this call, this texture
-/// pointer will not be used by dvui.
+/// Clear `texture` made with `Target.Create` so it contains all transparent
+/// black pixels (all zeros).
 pub fn textureClearTarget(self: Backend, texture: dvui.Texture.Target) void {
     return self.renderer().textureClearTarget(texture);
 }
@@ -229,9 +260,9 @@ pub fn renderPresent(self: Backend) void {
     self.impl.renderPresent();
 }
 
-/// Get clipboard content (text only)
-pub fn clipboardText(self: Backend) GenericError![]const u8 {
-    return try self.impl.clipboardText();
+/// Request a paste.
+pub fn clipboardPasteRequest(self: Backend) GenericError!void {
+    try self.impl.clipboardPasteRequest();
 }
 
 /// Get the primary-selection text (X11/Wayland middle-click buffer).

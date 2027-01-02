@@ -7,8 +7,6 @@
 const std = @import("std");
 const dvui = @import("../dvui.zig");
 
-pub const fnv = std.hash.Fnv1a_64;
-
 const GridWidget = @This();
 
 pub var defaults: dvui.Options = .{
@@ -28,6 +26,10 @@ pub var defaults: dvui.Options = .{
 pub const InitOptions = struct {
     /// Scroll options for the grid body
     scroll_opts: dvui.ScrollAreaWidget.InitOpts = .{},
+
+    /// How many cols in the grid.  If null use the max cell col we saw last
+    /// frame.  Required to use `colsVisible`.
+    cols: ?usize = null,
 
     /// How many rows in the grid.  If null use the max cell row we saw last
     /// frame.  Required to use `rowsVisible`.
@@ -105,6 +107,7 @@ layout_only: bool,
 last_focus: dvui.Id = .zero,
 cols: usize,
 rows: usize,
+cols_provided: bool = false,
 rows_provided: bool = false,
 max_seen_col: isize = -1,
 max_seen_row: isize = -1,
@@ -173,13 +176,13 @@ pub fn init(self: *GridWidget, src: std.builtin.SourceLocation, init_opts: InitO
         .cols = undefined,
         .rows = undefined,
         .col_header_group = undefined,
-        .row_height_default = dvui.dataGetPtrDefault(null, self.data().id, "__row_height_default", ?f32, null),
-        .col_header_height = dvui.dataGetPtrDefault(null, self.data().id, "__col_header_height", f32, default_m.h),
+        .row_height_default = dvui.dataGetPtrDefault(null, self.data().id, "_row_height_default", ?f32, null),
+        .col_header_height = dvui.dataGetPtrDefault(null, self.data().id, "_col_header_height", f32, default_m.h),
         .scroll = undefined,
         .msi = undefined,
-        .mouse_mode = dvui.dataGetPtrDefault(null, self.data().id, "__mouse_mode", bool, false),
-        .focus_in_grid = dvui.dataGetPtrDefault(null, self.data().id, "__focus_in_grid", bool, false),
-        .cell_dir = dvui.dataGetPtrDefault(null, self.data().id, "__cell_dir", NavDir, .mouse),
+        .mouse_mode = dvui.dataGetPtrDefault(null, self.data().id, "_mouse_mode", bool, false),
+        .focus_in_grid = dvui.dataGetPtrDefault(null, self.data().id, "_focus_in_grid", bool, false),
+        .cell_dir = dvui.dataGetPtrDefault(null, self.data().id, "_cell_dir", NavDir, .mouse),
     };
 
     if (self.data().id == dvui.focusedWidgetId()) self.focus_in_grid.* = true;
@@ -197,56 +200,57 @@ pub fn init(self: *GridWidget, src: std.builtin.SourceLocation, init_opts: InitO
     dvui.parentSet(self.widget());
     self.data().borderAndBackground(.{});
 
-    if (dvui.dataGet(null, self.data().id, "__auto_size", AutoSize)) |which| {
+    if (dvui.dataGet(null, self.data().id, "_auto_size", AutoSize)) |which| {
         self.auto_size = which;
-        dvui.dataRemove(null, self.data().id, "__auto_size");
+        dvui.dataRemove(null, self.data().id, "_auto_size");
     }
 
-    self.cols = dvui.dataGet(null, self.data().id, "__cols", usize) orelse 0;
-    self.rows = init_opts.rows orelse dvui.dataGet(null, self.data().id, "__rows", usize) orelse 0;
+    self.cols = init_opts.cols orelse dvui.dataGet(null, self.data().id, "_cols", usize) orelse 0;
+    self.rows = init_opts.rows orelse dvui.dataGet(null, self.data().id, "_rows", usize) orelse 0;
+    if (init_opts.cols) |_| self.cols_provided = true;
     if (init_opts.rows) |_| self.rows_provided = true;
 
-    self.col_widths = dvui.dataGetSlice(null, self.data().id, "__col_widths", []f32) orelse &.{};
+    self.col_widths = dvui.dataGetSlice(null, self.data().id, "_col_widths", []f32) orelse &.{};
     if (self.cols != self.col_widths.len) {
-        dvui.dataSetSliceCopies(null, self.data().id, "__col_widths", @as([]const f32, &.{100.0}), self.cols);
+        dvui.dataSetSliceCopies(null, self.data().id, "_col_widths", @as([]const f32, &.{100.0}), self.cols);
         const old = self.col_widths;
-        self.col_widths = dvui.dataGetSlice(null, self.data().id, "__col_widths", []f32).?;
+        self.col_widths = dvui.dataGetSlice(null, self.data().id, "_col_widths", []f32).?;
         const len = @min(old.len, self.col_widths.len);
         @memcpy(self.col_widths[0..len], old[0..len]);
     }
 
-    self.col_resizable = dvui.dataGetSlice(null, self.data().id, "__col_resizable", []bool) orelse &.{};
+    self.col_resizable = dvui.dataGetSlice(null, self.data().id, "_col_resizable", []bool) orelse &.{};
     if (self.cols != self.col_resizable.len) {
-        dvui.dataSetSliceCopies(null, self.data().id, "__col_resizable", @as([]const bool, &.{true}), self.cols);
+        dvui.dataSetSliceCopies(null, self.data().id, "_col_resizable", @as([]const bool, &.{true}), self.cols);
         const old = self.col_resizable;
-        self.col_resizable = dvui.dataGetSlice(null, self.data().id, "__col_resizable", []bool).?;
+        self.col_resizable = dvui.dataGetSlice(null, self.data().id, "_col_resizable", []bool).?;
         const len = @min(old.len, self.col_resizable.len);
         @memcpy(self.col_resizable[0..len], old[0..len]);
     }
 
-    self.col_expands = dvui.dataGetSlice(null, self.data().id, "__col_expands", []bool) orelse &.{};
+    self.col_expands = dvui.dataGetSlice(null, self.data().id, "_col_expands", []bool) orelse &.{};
     self.col_expands_new = dvui.currentWindow().arena().alloc(bool, self.cols) catch &.{};
     @memset(self.col_expands_new, false);
 
-    self.row_heights = dvui.dataGetSlice(null, self.data().id, "__row_heights", []RowHeight) orelse &.{};
+    self.row_heights = dvui.dataGetSlice(null, self.data().id, "_row_heights", []RowHeight) orelse &.{};
 
-    self.cursor = dvui.dataGet(null, self.data().id, "__cursor", Cell) orelse .{ .col = 0, .row = 0 };
+    self.cursor = dvui.dataGet(null, self.data().id, "_cursor", Cell) orelse .{ .col = 0, .row = 0 };
     // maybe the rows/cols changed, try to keep the cursor on a valid cell
     self.cursor.col = @min(self.cols -| 1, self.cursor.col);
     self.cursor.row = @min(self.rows -| 1, self.cursor.row);
 
-    self.scroll_to_cursor = dvui.dataGet(null, self.data().id, "__scroll_to_cursor", bool) orelse false;
+    self.scroll_to_cursor = dvui.dataGet(null, self.data().id, "_scroll_to_cursor", bool) orelse false;
 
-    self.sort_dir = dvui.dataGet(null, self.data().id, "__sort_dir", SortDirection) orelse .unsorted;
-    self.sort_col = dvui.dataGet(null, self.data().id, "__sort_col", usize) orelse 0;
+    self.sort_dir = dvui.dataGet(null, self.data().id, "_sort_dir", SortDirection) orelse .unsorted;
+    self.sort_col = dvui.dataGet(null, self.data().id, "_sort_col", usize) orelse 0;
 
-    self.focus_touch = dvui.dataGet(null, self.data().id, "__focus_touch", bool) orelse false;
+    self.focus_touch = dvui.dataGet(null, self.data().id, "_focus_touch", bool) orelse false;
 
     if (self.layout_only or dvui.firstFrame(self.data().id)) {
         self.autoSize(.both);
     }
 
-    if (dvui.dataGet(null, self.data().id, "__csi", dvui.ScrollInfo)) |stored| self.csi = stored;
+    if (dvui.dataGet(null, self.data().id, "_csi", dvui.ScrollInfo)) |stored| self.csi = stored;
 
     var scroll_opts = init_opts.scroll_opts;
     scroll_opts.frame_viewport_out = scroll_opts.frame_viewport_out orelse &self.frame_viewport;
@@ -353,6 +357,7 @@ pub fn rowsVisible(self: *GridWidget) struct { usize, usize } {
         rh = self.rowHeight(r);
     }
 
+    // back up for extra
     for (0..extra) |_| {
         if (r == 0) continue;
         r -= 1;
@@ -377,6 +382,57 @@ pub fn rowsVisible(self: *GridWidget) struct { usize, usize } {
     //std.debug.print("first {d} {d} to {d} {d} start {d} {d}\n", .{ self.first_visible_row, self.first_visible_row_y, r, y, start_y, end_y });
 
     return .{ start, @min(r + extra, self.rows) };
+}
+
+/// Return first/last col in the viewport.  Must pass `.cols` to `init`.
+pub fn colsVisible(self: *GridWidget) struct { usize, usize } {
+    if (!self.cols_provided) {
+        dvui.log.err("GridWidget: {x} colsVisible() requires InitOptions.cols", .{self.data().id});
+        dvui.Debug.errorOutline(self.data().rectScale().r);
+        return .{ 0, self.cols };
+    }
+
+    if (self.msi.viewport.w == 0) {
+        // First frame, run the cols we are likely to see.
+        return .{ 0, @min(10, self.cols) };
+    }
+
+    // expand the visible cols by this on each side so keyboard navigation
+    // works to unseen cols
+    const extra: usize = 1;
+    const start_x: f32 = @max(0, self.frame_viewport.x);
+    const end_x: f32 = self.frame_viewport.x + self.msi.viewport.w;
+
+    var c: usize = 0;
+    var x: f32 = 0;
+    var cw: f32 = self.colWidth(c);
+
+    // find first col where right edge is visible
+    while (c < self.cols and (x + cw) <= start_x) {
+        c += 1;
+        x += cw;
+        cw = self.colWidth(c);
+    }
+
+    // back up for extra
+    for (0..extra) |_| {
+        if (c == 0) continue;
+        c -= 1;
+        cw = self.colWidth(c);
+        x -= cw;
+    }
+
+    const start = c;
+
+    // go until first non-visible col (because last is exclusive)
+    while (c < self.cols and x < end_x) {
+        c += 1;
+        x += cw;
+        cw = self.colWidth(c);
+    }
+
+    //std.debug.print("colsVisible {d} to {d}\n", .{ start, @min(c + extra, self.cols) });
+    return .{ start, @min(c + extra, self.cols) };
 }
 
 pub fn widget(self: *GridWidget) dvui.Widget {
@@ -441,9 +497,10 @@ pub const CellWidget = struct {
         self.data().borderAndBackground(.{ .fade = init_opts.fade });
 
         if (self.grid_focus and init_opts.draw_focus) {
+            const t = dvui.hoverFade(self.data().id, true);
             const rs = self.data().backgroundRectScale();
             if (!rs.r.empty()) {
-                const fill = (dvui.themeGet().text_select orelse dvui.themeGet().color(.highlight, .fill)).opacity(0.75);
+                const fill = (dvui.themeGet().text_select orelse dvui.themeGet().color(.highlight, .fill)).opacity(0.75 * t);
                 rs.r.fill(self.data().options.cornersGet().scale(rs.s, dvui.CornerRect.Physical), .{ .color = .{ .color = fill } });
             }
         }
@@ -534,7 +591,7 @@ pub const CellWidget = struct {
 
         const src = @src();
         const id = dvui.parentGet().extendId(src, opts.idExtra());
-        const editing = dvui.dataGet(null, id, "__editing", bool) orelse false;
+        const editing = dvui.dataGet(null, id, "_editing", bool) orelse false;
 
         if (!editing) {
             var tl: dvui.TextLayoutWidget = undefined;
@@ -567,8 +624,8 @@ pub const CellWidget = struct {
                                     if (dvui.dragging(me, null)) |_| {
                                         dvui.dragEnd(me.button);
                                     } else {
-                                        dvui.dataSet(null, id, "__editing", true);
-                                        dvui.dataSet(null, id, "__editing_first_frame", true);
+                                        dvui.dataSet(null, id, "_editing", true);
+                                        dvui.dataSet(null, id, "_editing_first_frame", true);
                                         dvui.focusWidget(id, null, e.num);
                                         dvui.refresh(null, @src(), self.data().id);
                                     }
@@ -578,8 +635,8 @@ pub const CellWidget = struct {
                         .key => |ke| {
                             if (ke.action == .down and ke.code == .enter) {
                                 e.handle(@src(), self.data());
-                                dvui.dataSet(null, id, "__editing", true);
-                                dvui.dataSet(null, id, "__editing_first_frame", true);
+                                dvui.dataSet(null, id, "_editing", true);
+                                dvui.dataSet(null, id, "_editing_first_frame", true);
                                 dvui.focusWidget(id, null, e.num);
                                 dvui.refresh(null, @src(), self.data().id);
                             } else if (ke.action == .down and (ke.code == .backspace or ke.code == .delete)) {
@@ -591,12 +648,12 @@ pub const CellWidget = struct {
                         .text => |te| {
                             if (te.action == .value) {
                                 e.handle(@src(), self.data());
-                                dvui.dataSet(null, id, "__editing", true);
-                                dvui.dataSet(null, id, "__editing_first_frame", true);
+                                dvui.dataSet(null, id, "_editing", true);
+                                dvui.dataSet(null, id, "_editing_first_frame", true);
                                 dvui.focusWidget(id, null, e.num);
                                 dvui.refresh(null, @src(), self.data().id);
 
-                                dvui.dataSetSlice(null, id, "__editing_first_frame_text", te.action.value.txt);
+                                dvui.dataSetSlice(null, id, "_editing_first_frame_text", te.action.value.txt);
                             }
                         },
                         else => {},
@@ -618,13 +675,13 @@ pub const CellWidget = struct {
                     .key => |*ke| {
                         if (ke.action == .down and ke.code == .escape) {
                             e.handle(@src(), te.data());
-                            dvui.dataRemove(null, id, "__editing");
+                            dvui.dataRemove(null, id, "_editing");
                             dvui.focusWidget(self.grid.data().id, null, e.num);
                             dvui.refresh(null, @src(), id);
                             escape = true;
                         } else if (ke.action == .down and ke.code == .tab) {
                             e.handle(@src(), te.data());
-                            dvui.dataRemove(null, id, "__editing");
+                            dvui.dataRemove(null, id, "_editing");
                             dvui.focusWidget(self.grid.data().id, null, e.num);
                             _ = self.grid.moveCursorTab(ke.mod.shift());
                             dvui.refresh(null, @src(), id);
@@ -644,9 +701,9 @@ pub const CellWidget = struct {
 
             te.processEvents();
 
-            if (dvui.dataGet(null, id, "__editing_first_frame", bool) orelse false) {
-                dvui.dataRemove(null, id, "__editing_first_frame");
-                if (dvui.dataGetSlice(null, id, "__editing_first_frame_text", []u8)) |txt| {
+            if (dvui.dataGet(null, id, "_editing_first_frame", bool) orelse false) {
+                dvui.dataRemove(null, id, "_editing_first_frame");
+                if (dvui.dataGetSlice(null, id, "_editing_first_frame_text", []u8)) |txt| {
                     te.textTyped(txt, false);
                 } else {
                     te.textTyped(init_opts.text, false);
@@ -660,13 +717,13 @@ pub const CellWidget = struct {
             if (!escape and id != dvui.focusedWidgetIdInCurrentSubwindow()) {
                 // we lost focus
                 if (!std.mem.eql(u8, init_opts.text, te.textGet())) ret = te.textGet();
-                dvui.dataRemove(null, id, "__editing");
+                dvui.dataRemove(null, id, "_editing");
                 dvui.refresh(null, @src(), id);
             }
 
             if (enter) {
                 if (!std.mem.eql(u8, init_opts.text, te.textGet())) ret = te.textGet();
-                dvui.dataRemove(null, id, "__editing");
+                dvui.dataRemove(null, id, "_editing");
                 dvui.focusWidget(self.grid.data().id, null, 0);
                 dvui.refresh(null, @src(), id);
                 if (enter_shift) {
@@ -804,7 +861,8 @@ fn rowOffsetInternal(self: *GridWidget, row: usize, add_row_offsets: bool) f32 {
 
 pub const ColHeaderInitOptions = struct {
     col: usize,
-    resizable: bool = true,
+    /// Whether to set resizable bit for this column.  Default is true.
+    resizable: ?bool = null,
 };
 
 pub fn colHeader(self: *GridWidget, init_opts: ColHeaderInitOptions, opts: dvui.Options) *CellWidget {
@@ -847,7 +905,7 @@ pub fn colHeader(self: *GridWidget, init_opts: ColHeaderInitOptions, opts: dvui.
     }
 
     self.max_seen_col = @max(self.max_seen_col, @as(isize, @intCast(init_opts.col)));
-    var hash = fnv.init();
+    var hash = dvui.Hasher.init(0);
     hash.update("col");
     hash.update(std.mem.asBytes(&init_opts.col));
     hash.update("header");
@@ -863,9 +921,11 @@ pub fn colHeader(self: *GridWidget, init_opts: ColHeaderInitOptions, opts: dvui.
 
     self.cell_widget.init(@src(), .{ .grid = self, .col = init_opts.col, .row = std.math.maxInt(usize), .grid_focus = false }, defs.override(opts));
 
-    if (init_opts.col < self.col_resizable.len) self.col_resizable[init_opts.col] = init_opts.resizable;
+    if (init_opts.resizable) |r| {
+        if (init_opts.col < self.col_resizable.len) self.col_resizable[init_opts.col] = r;
+    }
 
-    if (init_opts.resizable) {
+    if (init_opts.resizable orelse true) {
         // column resizing
         var rs = self.cell_widget.data().rectScale();
         rs.r.x = rs.r.x + rs.r.w - COL_MIN_WIDTH * rs.s;
@@ -966,6 +1026,9 @@ pub const CellOptions = struct {
     col: usize,
     row: usize,
     draw_focus: bool = true,
+
+    /// Whether to mark this column resizable bit.  Default true.
+    col_resizable: ?bool = null,
 };
 
 pub fn cell(self: *GridWidget, cell_opts: CellOptions, opts: dvui.Options) *CellWidget {
@@ -980,6 +1043,10 @@ pub fn cell(self: *GridWidget, cell_opts: CellOptions, opts: dvui.Options) *Cell
         .w = self.colWidth(cell_opts.col),
         .h = self.rowHeight(cell_opts.row),
     };
+
+    if (cell_opts.col_resizable) |r| {
+        if (cell_opts.col < self.col_resizable.len) self.col_resizable[cell_opts.col] = r;
+    }
 
     const at_cursor = cell_opts.col == self.cursor.col and cell_opts.row == self.cursor.row;
     if (at_cursor) self.cell_found = true;
@@ -1050,7 +1117,7 @@ pub fn cell(self: *GridWidget, cell_opts: CellOptions, opts: dvui.Options) *Cell
         }
     }
 
-    const id_extra: usize = (cell_opts.col << @bitSizeOf(usize) / 2) | cell_opts.row;
+    const id_extra: usize = (cell_opts.col << (@bitSizeOf(usize) / 2)) | cell_opts.row;
     const defs: dvui.Options = .{ .role = .grid_cell, .rect = rect, .id_extra = id_extra };
 
     self.cell_widget.init(@src(), .{ .grid = self, .col = cell_opts.col, .row = cell_opts.row, .grid_focus = grid_focus, .draw_focus = cell_opts.draw_focus }, defs.override(opts));
@@ -1079,12 +1146,6 @@ pub fn cellMinSize(self: *GridWidget, col: usize, row: usize, min_size: dvui.Siz
         self.col_header_height_auto = @max(self.col_header_height_auto, min_size.h);
     } else {
         const h = @max(ROW_MIN_HEIGHT, min_size.h);
-        if (self.row_height_default.*) |def| {
-            self.row_height_default.* = @max(ROW_MIN_HEIGHT, @min(def, h));
-        } else {
-            self.row_height_default.* = @max(ROW_MIN_HEIGHT, h);
-        }
-
         const pp = std.sort.partitionPoint(RowHeight, self.row_heights_auto.items, row, RowHeight.lower);
         if (pp == self.row_heights_auto.items.len or self.row_heights_auto.items[pp].row > row) {
             self.row_heights_auto.insert(dvui.currentWindow().arena(), pp, .{ .row = row, .height = h }) catch {};
@@ -1297,7 +1358,7 @@ pub fn deinit(self: *GridWidget) void {
     }
 
     if (!self.layout_only) {
-        if (!self.cell_found) {
+        if (self.max_seen_row > 0 and self.max_seen_col > 0 and !self.cell_found) {
             if (self.cell_nearest) |cn| {
                 self.moveCursor(cn.col, cn.row);
             } else if (self.cell_dir.* == .next) {
@@ -1328,7 +1389,7 @@ pub fn deinit(self: *GridWidget) void {
                         }
                         // focus so that we can receive keyboard input
                         dvui.focusWidget(wd.id, null, e.num);
-                        dvui.dataSet(null, wd.id, "__focus_touch", me.button.touch());
+                        dvui.dataSet(null, wd.id, "_focus_touch", me.button.touch());
                     } else if (me.action == .press and me.button.pointer()) {
                         e.handle(@src(), wd);
                         // ignore the press if we just got focus, prevents:
@@ -1477,13 +1538,12 @@ pub fn deinit(self: *GridWidget) void {
     if (self.csi.viewport.x != self.frame_viewport.x) self.msi.viewport.x = self.csi.viewport.x;
     if (self.msi.viewport.x != self.frame_viewport.x) self.csi.viewport.x = self.msi.viewport.x;
 
-    dvui.dataSet(null, self.data().id, "__cols", @as(usize, @intCast(self.max_seen_col + 1)));
-    dvui.dataSet(null, self.data().id, "__rows", @as(usize, @intCast(self.max_seen_row + 1)));
+    dvui.dataSet(null, self.data().id, "_cols", @as(usize, @intCast(self.max_seen_col + 1)));
+    dvui.dataSet(null, self.data().id, "_rows", @as(usize, @intCast(self.max_seen_row + 1)));
     if (!self.layout_only) {
         if (self.data().accesskit_node()) |ak_node| {
-            const num_rows = if (self.rows_provided) self.rows else @as(usize, @intCast(self.max_seen_row + 1));
-            dvui.AccessKit.nodeSetRowCount(ak_node, num_rows);
-            dvui.AccessKit.nodeSetColumnCount(ak_node, @intCast(self.max_seen_col + 1));
+            dvui.AccessKit.nodeSetRowCount(ak_node, self.rows);
+            dvui.AccessKit.nodeSetColumnCount(ak_node, self.cols);
         }
     }
 
@@ -1498,14 +1558,43 @@ pub fn deinit(self: *GridWidget) void {
                 }
             }
 
-            dvui.dataSetSlice(null, self.data().id, "__col_widths", self.col_widths_auto.items);
+            dvui.dataSetSlice(null, self.data().id, "_col_widths", self.col_widths_auto.items);
         }
 
         if (which == .rows or which == .both) {
+            // set default to most common row height
+            var heights: std.AutoHashMapUnmanaged(u32, u32) = .empty;
+
             for (self.row_heights_auto.items) |rh| {
                 if (rh.height != self.rowHeight(rh.row)) {
                     //std.debug.print("row {d} prev {d} new {d}\n", .{ rh.row, self.rowHeight(rh.row), rh.height });
                     auto_size_next_frame = true;
+                }
+
+                const gop = heights.getOrPut(dvui.currentWindow().arena(), @bitCast(rh.height)) catch null;
+                if (gop) |gp| {
+                    if (gp.found_existing) {
+                        gp.value_ptr.* += 1;
+                    } else {
+                        gp.value_ptr.* = 0;
+                    }
+                }
+            }
+
+            var most_h: ?f32 = null;
+            var most_c: u32 = 0;
+            var it = heights.iterator();
+            while (it.next()) |kv| {
+                if (kv.value_ptr.* > most_c) {
+                    most_c = kv.value_ptr.*;
+                    most_h = @bitCast(kv.key_ptr.*);
+                }
+            }
+
+            if (most_h) |h| {
+                if (most_c > 1) {
+                    self.row_height_default.* = h;
+                    //std.debug.print("setting row height default to {d}\n", .{h});
                 }
             }
 
@@ -1516,13 +1605,13 @@ pub fn deinit(self: *GridWidget) void {
                     self.row_heights_auto.insert(dvui.currentWindow().arena(), pp, rh) catch {};
                 }
             }
-            dvui.dataSetSlice(null, self.data().id, "__row_heights", self.row_heights_auto.items);
+            dvui.dataSetSlice(null, self.data().id, "_row_heights", self.row_heights_auto.items);
             self.col_header_height.* = self.col_header_height_auto;
         }
 
         if (auto_size_next_frame) {
             //std.debug.print("auto sizing next frame\n", .{});
-            dvui.dataSet(null, self.data().id, "__auto_size", which);
+            dvui.dataSet(null, self.data().id, "_auto_size", which);
             dvui.refresh(null, @src(), self.data().id);
         }
     }
@@ -1593,22 +1682,31 @@ pub fn deinit(self: *GridWidget) void {
 
             dvui.refresh(null, @src(), self.data().id);
         }
-        dvui.dataSetSlice(null, self.data().id, "__col_widths", self.col_widths);
+
+        if (self.max_seen_col >= self.cols) {
+            // if we saw any new columns, use the auto size for them
+            for (self.col_widths, 0..) |w, i| {
+                self.col_widths_auto.items[i] = w;
+            }
+            dvui.dataSetSlice(null, self.data().id, "_col_widths", self.col_widths_auto.items);
+        } else {
+            dvui.dataSetSlice(null, self.data().id, "_col_widths", self.col_widths);
+        }
     }
 
     if (self.auto_size == null or self.auto_size.? == .cols) {
-        dvui.dataSetSlice(null, self.data().id, "__row_heights", self.row_heights);
+        dvui.dataSetSlice(null, self.data().id, "_row_heights", self.row_heights);
     }
 
-    dvui.dataSetSlice(null, self.data().id, "__col_expands", self.col_expands_new);
+    dvui.dataSetSlice(null, self.data().id, "_col_expands", self.col_expands_new);
 
-    dvui.dataSet(null, self.data().id, "__cursor", self.cursor);
-    dvui.dataSet(null, self.data().id, "__scroll_to_cursor", self.scroll_to_cursor);
+    dvui.dataSet(null, self.data().id, "_cursor", self.cursor);
+    dvui.dataSet(null, self.data().id, "_scroll_to_cursor", self.scroll_to_cursor);
 
-    dvui.dataSet(null, self.data().id, "__sort_dir", self.sort_dir);
-    dvui.dataSet(null, self.data().id, "__sort_col", self.sort_col);
+    dvui.dataSet(null, self.data().id, "_sort_dir", self.sort_dir);
+    dvui.dataSet(null, self.data().id, "_sort_col", self.sort_col);
 
-    dvui.dataSet(null, self.data().id, "__csi", self.csi);
+    dvui.dataSet(null, self.data().id, "_csi", self.csi);
 
     self.data().minSizeSetAndRefresh();
     self.data().minSizeReportToParent();

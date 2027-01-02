@@ -162,6 +162,7 @@ The following projects use DVUI:
 - [Kanji flashcard app](https://codeberg.org/tensorush/origa)
 - [Azem - WIP micro-mouse simulator / maze solver](https://github.com/thuvasooriya/azem) - [Demo](https://www.thuvasooriya.me/azem/)
 - [Fighting game scoreboard overlay](https://github.com/nhanb/zorts)
+- [Sharelist - List Sharing App](https://github.com/david-vanderson/sharelist)
 
 Discuss yours on:
 - Zig Discord [`#dvui`](https://discord.gg/QSNDncZ7Qw) or [`#dvui-help`](https://discord.gg/KQKznKUTPG)
@@ -233,6 +234,21 @@ Further reading:
 
 ### Troubleshooting Raylib
 - If you encounter error `No Wayland`, then also add flag `-Dlinux_display_backend=X11`
+
+### Troubleshooting Raylib targeting Emscripten/web
+- Emscripten defaults to targeting WebGL 1.0, but we only support WebGL 2.0 for raylib. If you are building, but your app fails to load: make sure you are passing the [`-sMAX_WEBGL_VERSION=2`](https://emscripten.org/docs/tools_reference/settings_reference.html) setting to emcc.
+
+<details>
+  <summary>Expected error</summary>
+<pre><code>
+WARNING: SHADER: [ID 16] Failed to compile vertex shader code
+WARNING: SHADER: [ID 16] Compile error: ERROR: unsupported shader version 
+
+WARNING: SHADER: [ID 17] Failed to compile fragment shader code 
+WARNING: SHADER: [ID 17] Compile error: ERROR: 0:2: '' : No precision specified for (float) 
+</code></pre>
+</details>
+  
 
 ### Troubleshooting Web
 - To load examples for this backend, they must first be served through a (local) web server using:

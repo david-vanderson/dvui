@@ -34,7 +34,7 @@ pub const InitOptions = struct {
 
 wd: WidgetData,
 label_str: []const u8,
-label_size: Size,
+label_size: dvui.Font.TextSize,
 /// An allocator to free `label_str` on `deinit`
 allocator: ?std.mem.Allocator,
 init_options: InitOptions,
@@ -90,7 +90,9 @@ pub fn initNoFmt(self: *LabelWidget, src: std.builtin.SourceLocation, label_str:
 pub fn initNoFmtAllocator(self: *LabelWidget, src: std.builtin.SourceLocation, label_str: []const u8, allocator: ?std.mem.Allocator, init_opts: InitOptions, opts: Options) void {
     const options = defaults.override(opts);
     const lsize = options.fontGet().textSize(label_str);
-    var size = lsize;
+
+    // don't include space for glyphs going outside normal bounds (we'll still render them)
+    var size = lsize.size;
     if (opts.rotationGet() != 0.0) {
         var t: dvui.Triangles = .{ .vertexes = &.{}, .indices = &.{}, .bounds = .{ .w = size.w, .h = size.h } };
 
@@ -131,7 +133,11 @@ pub fn draw(self: *LabelWidget) void {
     const sel_start = self.init_options.sel_start;
     const sel_end = self.init_options.sel_end;
     const sel_color = self.init_options.sel_color;
-    const oldclip = if (rot == 0.0) dvui.clip(rs.r) else dvui.clipGet();
+
+    // enlarge clipping for glyphs drawing outside bounds
+    const clip_rect = rect.outset(self.label_size.bleed);
+    const oldclip = if (rot == 0.0) dvui.clip(self.data().parent.screenRectScale(clip_rect).r) else dvui.clipGet();
+
     var iter = std.mem.splitScalar(u8, self.label_str, '\n');
     var line_height_adj: ?f32 = null;
     var first: bool = true;
@@ -149,7 +155,10 @@ pub fn draw(self: *LabelWidget) void {
         }
 
         var line = line_slice;
-        var tsize = if (line.len == self.label_str.len) self.label_size else self.data().options.fontGet().textSize(line);
+        const line_size = if (line.len == self.label_str.len) self.label_size else self.data().options.fontGet().textSize(line);
+
+        // ignore glyphs outside normal bounds
+        var tsize = line_size.size;
 
         // this is only about horizontal direction
         var lineRect = dvui.placeIn(self.data().contentRect(), tsize, .none, label_gravity);
@@ -159,9 +168,9 @@ pub fn draw(self: *LabelWidget) void {
         // - a lot of times the content Rect is sized based on the text width
         if (rot == 0.0 and self.init_options.ellipsize and tsize.w > (self.data().contentRect().w + 0.001)) {
             self.ellipsized = true;
-            const esize = self.data().options.fontGet().textSize(ellip);
+            const esize = self.data().options.fontGet().textSize(ellip).size;
             var endi: usize = 0;
-            tsize = self.data().options.fontGet().textSizeEx(line, .{ .max_width = self.data().contentRect().w - esize.w, .end_idx = &endi });
+            tsize = self.data().options.fontGet().textSizeEx(line, .{ .max_width = self.data().contentRect().w - esize.w, .end_idx = &endi }).size;
             line = line[0..endi];
             lineRect = dvui.placeIn(self.data().contentRect(), tsize, .none, .{ .x = 0, .y = 0 });
         }
@@ -181,8 +190,10 @@ pub fn draw(self: *LabelWidget) void {
             //const label_size_rect: Rect.Physical = .{ .x = origin.x, .y = origin.y, .w = self.label_size.w * rs.s, .h = self.label_size.h * rs.s };
             //label_size_rect.stroke(.all(0), .{ .after = true, .thickness = 1.0, .color = .green });
 
-            var d = (dvui.Point{ .x = -self.label_size.w / 2, .y = -self.label_size.h / 2 }).scale(rs.s, dvui.Point);
-            d.x += (self.label_size.w - tsize.w) * label_gravity.x * rs.s;
+            const lw = self.label_size.size.w;
+            const lh = self.label_size.size.h;
+            var d = (dvui.Point{ .x = -lw / 2, .y = -lh / 2 }).scale(rs.s, dvui.Point);
+            d.x += (lw - tsize.w) * label_gravity.x * rs.s;
             d.y += r.y - rs.r.y;
 
             // rotate vector

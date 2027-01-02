@@ -251,7 +251,7 @@ pub fn RectType(comptime units: dvui.enums.Units) type {
             path.addRect(self, corners);
             var options = opts;
             options.closed = true;
-            path.build().stroke(options);
+            dvui.Path.stroke(&.{path.build()}, options);
         }
 
         /// Fill a rounded rect.
@@ -269,13 +269,6 @@ pub fn RectType(comptime units: dvui.enums.Units) type {
 
             path.addRect(self, corners);
             path.build().fillConvex(opts);
-        }
-
-        /// True if self would be modified when clipped by r.
-        pub fn clippedBy(self: *const Rect.Physical, r: Rect.Physical) bool {
-            return self.x < r.x or self.y < r.y or
-                (self.x + self.w > r.x + r.w) or
-                (self.y + self.h > r.y + r.h);
         }
 
         /// Only valid between `dvui.Window.begin`and `dvui.Window.end`.

@@ -150,6 +150,8 @@ const utf8encoder = new TextEncoder();
 export class Dvui {
     /** @type {WebGL2RenderingContext | WebGLRenderingContext} */
     gl;
+    gl_context_lost = false;
+
     /** @type {WebGLBuffer} */
     indexBuffer;
     /** @type {WebGLBuffer} */
@@ -175,7 +177,10 @@ export class Dvui {
     /** @returns {[WebGLTexture, number, number, number] | null} */
     textureEntry(id) {
         if (id === 0) return null;
-        return this.textures.get(id) ?? null;
+        const entry = this.textures.get(id) ?? null;
+        if (entry === null) return null;
+        if (!this.gl.isTexture(entry[0])) return null;
+        return entry;
     }
     using_fb = false;
     /** @type {WebGLFramebuffer | null} */
@@ -195,6 +200,8 @@ export class Dvui {
     console_string = "";
     /** @type {HTMLInputElement} */
     hidden_input;
+    hidden_input_scroll = false;
+    hidden_input_debug = false;
     /**
      * list of tuple (touch identifier, initial index)
      * @type {number[]} */
@@ -232,13 +239,28 @@ export class Dvui {
         return this.gl instanceof WebGL2RenderingContext;
     }
 
-    // This does 2 things:
+    // OSK: This does 2 things:
     // * on desktop it's needed for us to get text events (not just char down/up)
     // * on touch it's needed to show the on screen keyboard
-    oskCheck() {
+    // * also position any IME window
+    oskCheck(force = false) {
+        if (!force && (document.activeElement !== this.gl.canvas) && (document.activeElement !== this.hidden_input)) {
+            // our canvas might be a part of a larger page, only focus/scroll
+            // if the user is interacting with us
+            return;
+        }
+
         if (this.textInputRect.length == 0) {
-            this.gl.canvas.focus();
-        } else {
+            this.hidden_input_scroll = false;
+            if (document.activeElement !== this.gl.canvas) {
+                this.gl.canvas.focus({ preventScroll: true });
+            }
+            return;
+        }
+
+        // force is needed on iOS after the keyboard has been dismissed and the
+        // user touches the text entry again to get it back
+        if (force || (document.activeElement !== this.hidden_input)) {
             const rect = this.gl.canvas.getBoundingClientRect();
             const left = window.scrollX + rect.left + this.textInputRect[0];
             const top = window.scrollY + rect.top + this.textInputRect[1];
@@ -253,16 +275,33 @@ export class Dvui {
             const height = Math.max(
                 0,
                 Math.min(
-                    this.textInputRect[2],
+                    this.textInputRect[3],
                     this.gl.canvas.clientHeight - top,
                 ),
             );
-            this.hidden_input.style.left = left + "px";
-            this.hidden_input.style.top = top + "px";
-            this.hidden_input.style.width = width + "px";
-            this.hidden_input.style.height = height + "px";
+            if (!this.hidden_input_debug) {
+                this.hidden_input.style.left = left + "px";
+                this.hidden_input.style.top = top + "px";
+                this.hidden_input.style.width = width + "px";
+                this.hidden_input.style.height = height + "px";
+            }
             this.hidden_input.focus();
             //par.textContent = hidden_input.style.left + " " + hidden_input.style.top + " " + hidden_input.style.width + " " + hidden_input.style.height;
+        }
+
+        // try to detect if the on-screen-keyboard was shown after hidden_input
+        // was focused and we need to scroll
+        if (document.activeElement === this.hidden_input) {
+            if ((window.innerHeight - window.visualViewport.height) < 50) {
+                this.hidden_input_scroll = true;
+            }
+
+            if (this.hidden_input_scroll && ((window.innerHeight - window.visualViewport.height) > 150)) {
+                this.hidden_input_scroll = false;
+                // on-screen-keyboard was shown? (see "resize" event handlers)
+                //console.log("on-screen-keyboard shown -> hidden_input.scrollIntoView()");
+                this.hidden_input.scrollIntoView({block: "center"});
+            }
         }
     }
 
@@ -361,17 +400,24 @@ export class Dvui {
     }
 
     constructor() {
+        // last input was a touch (see wasm_clipboardPasteRequest)
+        this.lastInputTouch = false;
         this.hidden_input = document.createElement("input");
         this.hidden_input.setAttribute("autocapitalize", "none");
-        this.hidden_input.style.position = "absolute";
-        this.hidden_input.style.left = 0;
-        this.hidden_input.style.top = 0;
+        if (this.hidden_input_debug) {
+            this.hidden_input.style.width = "100%";
+            this.hidden_input.style.height = "30px";
+        } else {
+            this.hidden_input.style.position = "absolute";
+            this.hidden_input.style.left = 0;
+            this.hidden_input.style.top = 0;
+            this.hidden_input.style.opacity = 0;
+            this.hidden_input.style.zIndex = -1;
+        }
         // remove extra size so input doesn't cause overflow
         this.hidden_input.style.padding = 0;
         this.hidden_input.style.border = 0;
         this.hidden_input.style.margin = 0;
-        this.hidden_input.style.opacity = 0;
-        this.hidden_input.style.zIndex = -1;
         document.body.prepend(this.hidden_input);
 
         this.imports = {
@@ -523,9 +569,7 @@ export class Dvui {
             wasm_textureUpdate: (id, pixels) => {
                 const entry = this.textureEntry(id);
                 if (entry === null) {
-                    console.warn(
-                        `wasm_textureUpdate: missing texture id ${id}`,
-                    );
+                    console.warn(`wasm_textureUpdate: missing texture id ${id}`);
                     return 0;
                 }
                 const [texture, width, height, interp] = entry;
@@ -548,9 +592,7 @@ export class Dvui {
             wasm_textureUpdateSubRect: (id, pixels, x, y, w, h) => {
                 const entry = this.textureEntry(id);
                 if (entry === null) {
-                    console.warn(
-                        `wasm_textureUpdateSubRect: missing texture id ${id}`,
-                    );
+                    console.warn(`wasm_textureUpdateSubRect: missing texture id ${id}`);
                     return 0;
                 }
                 const [texture, width, height, interp] = entry;
@@ -666,9 +708,7 @@ export class Dvui {
                 //console.log("textureRead " + textureId);
                 const entry = this.textureEntry(textureId);
                 if (entry === null) {
-                    console.warn(
-                        `wasm_textureRead: missing texture id ${textureId}`,
-                    );
+                    console.warn(`wasm_textureRead: missing texture id ${textureId}`);
                     return;
                 }
                 const texture = entry[0];
@@ -729,9 +769,7 @@ export class Dvui {
 
                     const rt = this.textureEntry(id);
                     if (rt === null) {
-                        console.warn(
-                            `wasm_renderTarget: missing texture id ${id}`,
-                        );
+                        console.warn(`wasm_renderTarget: missing texture id ${id}`);
                         this.using_fb = false;
                         this.gl.bindFramebuffer(this.gl.FRAMEBUFFER, null);
                         this.renderTargetSize = [
@@ -763,11 +801,15 @@ export class Dvui {
                 }
             },
             wasm_textureDestroy: (id) => {
-                //console.log("deleting texture " + id);
                 const entry = this.textureEntry(id);
                 if (entry === null) return;
                 this.textures.delete(id);
                 this.gl.deleteTexture(entry[0]);
+            },
+            wasm_textureLost: (id) => {
+                const entry = this.textureEntry(id);
+                if (entry === null) return 1;
+                return 0;
             },
             wasm_renderGeometry: (
                 textureId,
@@ -895,26 +937,23 @@ export class Dvui {
                     matrix,
                 );
 
+                var used_tex = false;
                 if (textureId != 0) {
                     const tex = this.textureEntry(textureId);
-                    if (tex !== null) {
+                    if (tex === null) {
+                        console.warn(`dvui: missing texture id ${textureId}`);
+                    } else {
+                        used_tex = true;
                         this.gl.activeTexture(this.gl.TEXTURE0);
                         this.gl.bindTexture(this.gl.TEXTURE_2D, tex[0]);
                         this.gl.uniform1i(
                             this.programInfo.uniformLocations.useTex,
                             1,
                         );
-                    } else {
-                        console.warn(
-                            `wasm_renderGeometry: missing texture id ${textureId}`,
-                        );
-                        this.gl.bindTexture(this.gl.TEXTURE_2D, null);
-                        this.gl.uniform1i(
-                            this.programInfo.uniformLocations.useTex,
-                            0,
-                        );
                     }
-                } else {
+                }
+
+                if (!used_tex) {
                     this.gl.bindTexture(this.gl.TEXTURE_2D, null);
                     this.gl.uniform1i(
                         this.programInfo.uniformLocations.useTex,
@@ -1057,6 +1096,22 @@ export class Dvui {
                 if (!cached) return 0;
                 return cached.files.length;
             },
+            // Paste after touch input (touch popup menu): read the clipboard
+            // and deliver it as text input. A keyboard paste is delivered by
+            // the browser's own paste through the hidden_input.
+            wasm_clipboardPasteRequest: () => {
+                if (!navigator.clipboard || !navigator.clipboard.readText) {
+                    console.error("clipboardPasteRequest error: no clipboard (must connect over https or localhost)");
+                    return;
+                }
+                navigator.clipboard.readText().then((text) => {
+                    if (this.stopped || !text) return;
+                    const str = utf8encoder.encode(text);
+                    const ptr = this.allocBuffer(this.instance.exports.arena_u8, str);
+                    this.instance.exports.add_event(7, ptr, str.length, 0, 0);
+                    this.requestRender();
+                }).catch(() => {});
+            },
             wasm_clipboardTextSet: (ptr, len) => {
                 if (len == 0) {
                     return;
@@ -1082,10 +1137,10 @@ export class Dvui {
                 var f = null;
                 if (body.length === 0) {
                     f = fetch(url, {method: "GET"});
-                    console.log("Fetch GET", url);
+                    //console.log("Fetch GET", url);
                 } else {
                     f = fetch(url, {method: "POST", body: body});
-                    console.log("Fetch POST", url, body);
+                    //console.log("Fetch POST", url, body);
                 }
                 this.fetchCache.set(id, [false, -1, null]); // negative means in-flight
                 f.catch(error => {
@@ -1094,13 +1149,13 @@ export class Dvui {
                     return Promise.reject();
                 }).then((resp) => {
                     if (!resp.ok) {
-                        console.log("fetch failed: " + resp.status);
+                        //console.log("fetch failed: " + resp.status);
                         this.fetchCache.set(id, [false, resp.status, null]); // fetch failed
                         return Promise.resolve();
                     }
 
                     this.fetchCache.set(id, [false, -resp.status, null]); // fetch succeeded, waiting for body
-                    console.log("fetchCache for " + id + " has response code: " + resp.status);
+                    //console.log("fetchCache for " + id + " has response code: " + resp.status);
                     return resp.blob();
                 })
                 .then((blob) => blob.arrayBuffer())
@@ -1108,7 +1163,7 @@ export class Dvui {
                     let data = new Uint8Array(buffer);
                     const cached = this.fetchCache.get(id);
                     this.fetchCache.set(id, [false, -cached[1], data]);
-                    console.log("fetchCache for " + id + " has data length: " + data.length);
+                    //console.log("fetchCache for " + id + " has data length: " + data.length);
                     this.requestRender();
                 }).catch(error => {
                     this.fetchCache.set(id, [false, 2, null]); // fetch failed
@@ -1194,6 +1249,8 @@ export class Dvui {
             alert("Unable to initialize WebGL.");
             return;
         }
+
+        this.gl_context_lost = false;
 
         if (!this.webgl2) {
             const ext = this.gl.getExtension("OES_element_index_uint");
@@ -1357,6 +1414,7 @@ export class Dvui {
         if (!this.stopped) {
             console.log("dvui.restart() called when not stopped");
         }
+
         this.stopped = false;
         this.requestRender();
     }
@@ -1365,6 +1423,11 @@ export class Dvui {
         if (this.stopped) return;
 
         this.renderRequested = false;
+
+        if (this.gl_context_lost) {
+            //console.log("gl context lost, restoring");
+            this.setCanvas(this.gl.canvas);
+        }
 
         // if the canvas changed size, adjust the backing buffer
         const w = this.gl.canvas.clientWidth;
@@ -1395,8 +1458,7 @@ export class Dvui {
 
         let millis_to_wait = this.instance.exports.dvui_update();
 
-        // This oskCheck is for desktop to get text events.  Touch devices will
-        // show/hide the keyboard (but not all, see touchend handler).
+        // OSK: This oskCheck is for desktop to get text events.
         this.oskCheck();
 
         if (!this.filesCacheModified) {
@@ -1407,8 +1469,8 @@ export class Dvui {
         this.filesCacheModified = false;
 
         this.fetchCache.forEach((val, key) => {
-            //console.log("fetchCache " + key + " " + val[0]);
-            // val[0] < 0 means fetch is still in flight
+            //console.log("fetchCache " + key + " " + val[1]);
+            // val[1] < 0 means fetch is still in flight
             if (val[1] >= 0) {
                 if (val[0]) {
                     this.fetchCache.delete(key);
@@ -1453,6 +1515,12 @@ export class Dvui {
         window.addEventListener("resize", (ev) => {
             this.requestRender();
         });
+        window.visualViewport.addEventListener("resize", (ev) => {
+            // OSK: this is to make sure we run a frame when the
+            // on-screen-keyboard shows, so that we can scroll to the
+            // hidden_input if needed
+            this.requestRender();
+        });
         if (this.gl.canvas instanceof HTMLCanvasElement) {
             const resizeObserver = new ResizeObserver(() => {
                 this.requestRender();
@@ -1471,6 +1539,7 @@ export class Dvui {
         });
         this.gl.canvas.addEventListener("mousedown", (ev) => {
             if (this.stopped) return;
+            this.oskCheck(true); // OSK: ensure that the user can get the canvas or hidden input focused
             this.instance.exports.add_event(2, ev.button, 0, 0, 0);
             this.requestRender();
         });
@@ -1575,6 +1644,7 @@ export class Dvui {
 
         let keydown = (ev) => {
             if (this.stopped) return;
+            this.lastInputTouch = false;
             if (ev.key == "Tab") {
 
                 // In most browsers we don't even see a control-tab, the
@@ -1599,6 +1669,7 @@ export class Dvui {
                     (ev.ctrlKey << 1) + (ev.shiftKey << 0),
                 );
                 this.requestRender();
+                this.hidden_input.value = this.hidden_input.value.slice(-100); // keep working text short
             }
         };
         this.gl.canvas.addEventListener("keydown", keydown.bind(this));
@@ -1621,10 +1692,18 @@ export class Dvui {
         this.gl.canvas.addEventListener("keyup", keyup.bind(this));
         this.hidden_input.addEventListener("keyup", keyup.bind(this));
 
+        this.hidden_input.addEventListener("paste", (ev) => {
+            ev.preventDefault();
+        });
+
         this.hidden_input.addEventListener("beforeinput", (ev) => {
             if (this.stopped) return;
-            ev.preventDefault();
-            if (ev.data && !ev.isComposing) {
+
+            // don't preventDefault - the text in hidden_input is what phone
+            // keyboards use for corrections, but slice to keep it short
+
+            if (ev.inputType === "insertText" && ev.data && !ev.isComposing) {
+                // normal key presses, swipe input, pasted text
                 const str = utf8encoder.encode(ev.data);
                 const ptr = this.allocBuffer(this.instance.exports.arena_u8, str);
                 this.instance.exports.add_event(
@@ -1635,10 +1714,31 @@ export class Dvui {
                     0,
                 );
                 this.requestRender();
+                return;
             }
+
+            if (ev.inputType === "deleteContentBackward") {
+                // phone keyboard corrections do this, and it depends on the
+                // contents of our hidden_input
+                const start = this.hidden_input.selectionStart;
+                const end = this.hidden_input.selectionEnd;
+
+                for (let i = 0; i < end - start; i++) {
+                    const str = utf8encoder.encode("Backspace");
+                    const ptr = this.allocBuffer(this.instance.exports.arena_u8, str)
+                    this.instance.exports.add_event( 5, ptr, str.length, 0, 0);
+                }
+                this.requestRender();
+            }
+
+            this.hidden_input.value = this.hidden_input.value.slice(-100); // keep working text short
         });
+
         this.hidden_input.addEventListener("compositionend", (ev) => {
             if (this.stopped) return;
+
+            // IME composition finished
+            // TODO: investigate how to show/replace partial-composition text
             if (ev.data) {
                 const str = utf8encoder.encode(ev.data);
                 const ptr = this.allocBuffer(this.instance.exports.arena_u8, str);
@@ -1651,9 +1751,10 @@ export class Dvui {
                 );
                 this.requestRender();
             }
-            // Reset value to empty after composition maybe put text there
-            ev.target.value = "";
+
+            this.hidden_input.value = this.hidden_input.value.slice(-100); // keep working text short
         });
+
         this.gl.canvas.addEventListener("touchstart", (ev) => {
             if (this.stopped) return;
             ev.preventDefault();
@@ -1672,8 +1773,24 @@ export class Dvui {
                     x,
                     y,
                 );
+
+                if (i === 0) {
+                    // OSK: Browsers require this to happen inside an event
+                    // handler.  Recent iOS browsers require it to be in
+                    // touchstart to show the keyboard.
+
+                    // We don't know if the touch was over a text entry or not,
+                    // so we assume it is, and the oskCheck inside render()
+                    // will focus the canvas if we didn't hit a text entry.
+                    this.textInputRect = [touch.clientX - rect.left, touch.clientY - rect.top, 10, 10];
+                    this.oskCheck(true);
+                }
             }
             this.requestRender();
+
+            // disconnect from previous editing, otherwise phone keyboards
+            // might add a space at the beginning of the next text input
+            this.hidden_input.value = "";
         });
         this.gl.canvas.addEventListener("touchend", (ev) => {
             if (this.stopped) return;
@@ -1695,10 +1812,6 @@ export class Dvui {
                 );
                 this.touches[tidx] = null;
             }
-            // This oskCheck is for some platforms (iphone) where showing
-            // the keyboard has to be done inside an event handler.
-            // https://stackoverflow.com/a/6837575
-            this.oskCheck();
             this.requestRender();
         });
         this.gl.canvas.addEventListener("touchmove", (ev) => {
@@ -1722,10 +1835,35 @@ export class Dvui {
             }
             this.requestRender();
         });
-        //canvas.addEventListener("touchcancel", (ev) => {
-        //    console.log(ev);
-        //    this.requestRender();
-        //});
+
+        this.gl.canvas.addEventListener("webglcontextlost", (ev) => {
+            console.log("dvui webglcontextlost");
+            this.gl_context_lost = true;
+            ev.preventDefault();
+
+            // Here is test code to lose and restore a context:
+            //
+            // const canvas = document.querySelector('canvas');
+            // const gl = canvas.getContext('webgl2');
+            // const ext = gl.getExtension('WEBGL_lose_context');
+            // if (ext) {
+            //     ext.loseContext();
+            //
+            //     setTimeout(() => {
+            //         ext.restoreContext();
+            //     }, 1000);
+            // }
+        });
+
+        document.addEventListener("visibilitychange", () => {
+            if (document.hidden) {
+                //console.log("visibilitychange hidden -> dvui.stop()");
+                this.stop();
+            } else {
+                //console.log("visibilitychange !hidden -> dvui.restart()");
+                this.restart();
+            }
+        });
 
         // start the first update
         this.requestRender();

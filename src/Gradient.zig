@@ -75,10 +75,8 @@ pub const Gradient = union(enum) {
     /// bounding box (same convention as `radial.position`).
     pub const ScatterStop = struct { color: Color, x: f32, y: f32 };
 
-    /// `firstColor`, without the `alpha` multiplier applied. Used
-    /// internally as the placeholder color for antialiasing fade vertexes
-    /// before `apply` resamples them -- `apply`/`sample` apply `alpha`
-    /// themselves, so baking it in here too would double it up.
+    /// `firstColor`, without the `alpha` multiplier applied. `sample`
+    /// applies `alpha` itself, so baking it in here too would double it up.
     fn firstColorRaw(gradient: Gradient) Color {
         return switch (gradient) {
             inline else => |g| g.stops[0].color,
@@ -397,7 +395,7 @@ pub const Gradient = union(enum) {
     /// off the gradient axis. UV interpolation reproduces the affine `t`
     /// exactly, and the texture reproduces `interpolate` exactly.
     fn linearKey(stops: []const Stop, alpha: f32) dvui.Texture.Cache.Key {
-        var hasher = dvui.fnv.init();
+        var hasher = dvui.Hasher.init(0);
         for (stops) |s| {
             hasher.update(std.mem.asBytes(&s.offset));
             hasher.update(std.mem.asBytes(&s.color));
@@ -437,7 +435,7 @@ pub const Gradient = union(enum) {
     /// back the same saturated last-stop color `t=1` would - no separate
     /// clamp of `(u,v)` is needed before mapping to texture space.
     fn radialKey(stops: []const Stop, alpha: f32) dvui.Texture.Cache.Key {
-        var hasher = dvui.fnv.init();
+        var hasher = dvui.Hasher.init(0);
         hasher.update("radial2d"); // distinguish from `rampTexture`'s 1D cache key
         for (stops) |s| {
             hasher.update(std.mem.asBytes(&s.offset));
@@ -471,7 +469,7 @@ pub const Gradient = union(enum) {
     /// for a given draw but varies across gradients, so it joins the cache
     /// key alongside the stops.
     fn radialFocalKey(stops: []const Stop, alpha: f32, fu: f32, fv: f32) dvui.Texture.Cache.Key {
-        var hasher = dvui.fnv.init();
+        var hasher = dvui.Hasher.init(0);
         hasher.update("radial2dfocal");
         for (stops) |s| {
             hasher.update(std.mem.asBytes(&s.offset));
@@ -512,7 +510,7 @@ pub const Gradient = union(enum) {
     /// shape now gets elliptical (not circular) falloff around each stop,
     /// trading that for cacheability (see `scatteredColorAt`).
     fn scatteredKey(stops: []const ScatterStop, alpha: f32) dvui.Texture.Cache.Key {
-        var hasher = dvui.fnv.init();
+        var hasher = dvui.Hasher.init(0);
         hasher.update("scattered2d");
         for (stops) |s| {
             hasher.update(std.mem.asBytes(&s.x));
@@ -690,9 +688,10 @@ pub const ColorOrGradient = union(enum) {
     pub fn split(self: ColorOrGradient) struct { color: Color, gradient: ?Gradient } {
         return switch (self) {
             .color => |c| .{ .color = c, .gradient = null },
-            // Raw (no `alpha` applied) -- this feeds the pre-`apply`
-            // placeholder vertex color; `apply`/`sample` apply `alpha`.
-            .gradient => |g| .{ .color = g.firstColorRaw(), .gradient = g },
+            // Opaque white, so the pre-`apply` vertex alpha is only the
+            // coverage: `apply` turns it into the texture multiplier, and
+            // `apply`/`sample` apply the stops' colors and `alpha`.
+            .gradient => |g| .{ .color = .white, .gradient = g },
         };
     }
     // const aliases (future TODO: should be sync to those in Color, if those change)
@@ -725,11 +724,10 @@ test "fill gradient" {
     var t = try dvui.testing.init(.{});
     defer t.deinit();
 
-    const square: Path = .{ .points = &.{
-        .{ .x = 0, .y = 0 },
-        .{ .x = 0, .y = 100 },
-        .{ .x = 100, .y = 100 },
-        .{ .x = 100, .y = 0 },
+    const square: Path = .{ .start = .{ .x = 0, .y = 0 }, .segments = &.{
+        .{ .line = .{ 0, 100 } },
+        .{ .line = .{ 100, 100 } },
+        .{ .line = .{ 100, 0 } },
     } };
 
     const left_color: Color = .{ .r = 255, .g = 0, .b = 0, .a = 255 };
@@ -754,11 +752,10 @@ test "fill gradient radial" {
     var t = try dvui.testing.init(.{});
     defer t.deinit();
 
-    const square: Path = .{ .points = &.{
-        .{ .x = 0, .y = 0 },
-        .{ .x = 0, .y = 100 },
-        .{ .x = 100, .y = 100 },
-        .{ .x = 100, .y = 0 },
+    const square: Path = .{ .start = .{ .x = 0, .y = 0 }, .segments = &.{
+        .{ .line = .{ 0, 100 } },
+        .{ .line = .{ 100, 100 } },
+        .{ .line = .{ 100, 0 } },
     } };
 
     const center_color: Color = .{ .r = 255, .g = 0, .b = 0, .a = 255 };
@@ -784,11 +781,10 @@ test "fill gradient radial defaults center to bounding box" {
     var t = try dvui.testing.init(.{});
     defer t.deinit();
 
-    const square: Path = .{ .points = &.{
-        .{ .x = 0, .y = 0 },
-        .{ .x = 0, .y = 100 },
-        .{ .x = 100, .y = 100 },
-        .{ .x = 100, .y = 0 },
+    const square: Path = .{ .start = .{ .x = 0, .y = 0 }, .segments = &.{
+        .{ .line = .{ 0, 100 } },
+        .{ .line = .{ 100, 100 } },
+        .{ .line = .{ 100, 0 } },
     } };
 
     const center_color: Color = .{ .r = 255, .g = 0, .b = 0, .a = 255 };
@@ -814,11 +810,10 @@ test "fill gradient radial ellipse reaches all edges of a non-square box" {
     var t = try dvui.testing.init(.{});
     defer t.deinit();
 
-    const wide: Path = .{ .points = &.{
-        .{ .x = 0, .y = 0 },
-        .{ .x = 0, .y = 100 },
-        .{ .x = 400, .y = 100 },
-        .{ .x = 400, .y = 0 },
+    const wide: Path = .{ .start = .{ .x = 0, .y = 0 }, .segments = &.{
+        .{ .line = .{ 0, 100 } },
+        .{ .line = .{ 400, 100 } },
+        .{ .line = .{ 400, 0 } },
     } };
 
     const center_color: Color = .{ .r = 255, .g = 0, .b = 0, .a = 255 };
@@ -841,11 +836,10 @@ test "fill gradient radial circle shape stays circular on a non-square box" {
     var t = try dvui.testing.init(.{});
     defer t.deinit();
 
-    const wide: Path = .{ .points = &.{
-        .{ .x = 0, .y = 0 },
-        .{ .x = 0, .y = 100 },
-        .{ .x = 400, .y = 100 },
-        .{ .x = 400, .y = 0 },
+    const wide: Path = .{ .start = .{ .x = 0, .y = 0 }, .segments = &.{
+        .{ .line = .{ 0, 100 } },
+        .{ .line = .{ 400, 100 } },
+        .{ .line = .{ 400, 0 } },
     } };
 
     const center_color: Color = .{ .r = 255, .g = 0, .b = 0, .a = 255 };
@@ -872,11 +866,10 @@ test "fill gradient radial position moves the gradient center off the box center
     var t = try dvui.testing.init(.{});
     defer t.deinit();
 
-    const square: Path = .{ .points = &.{
-        .{ .x = 0, .y = 0 },
-        .{ .x = 0, .y = 100 },
-        .{ .x = 100, .y = 100 },
-        .{ .x = 100, .y = 0 },
+    const square: Path = .{ .start = .{ .x = 0, .y = 0 }, .segments = &.{
+        .{ .line = .{ 0, 100 } },
+        .{ .line = .{ 100, 100 } },
+        .{ .line = .{ 100, 0 } },
     } };
 
     const center_color: Color = .{ .r = 255, .g = 0, .b = 0, .a = 255 };
@@ -902,11 +895,10 @@ test "fill gradient radial size gives an explicit pixel radius, ignoring extent"
     var t = try dvui.testing.init(.{});
     defer t.deinit();
 
-    const big: Path = .{ .points = &.{
-        .{ .x = 0, .y = 0 },
-        .{ .x = 0, .y = 200 },
-        .{ .x = 200, .y = 200 },
-        .{ .x = 200, .y = 0 },
+    const big: Path = .{ .start = .{ .x = 0, .y = 0 }, .segments = &.{
+        .{ .line = .{ 0, 200 } },
+        .{ .line = .{ 200, 200 } },
+        .{ .line = .{ 200, 0 } },
     } };
 
     const center_color: Color = .{ .r = 255, .g = 0, .b = 0, .a = 255 };
@@ -933,11 +925,10 @@ test "fill gradient radial focal point shifts the 0%-offset point off center" {
     var t = try dvui.testing.init(.{});
     defer t.deinit();
 
-    const square: Path = .{ .points = &.{
-        .{ .x = 0, .y = 0 },
-        .{ .x = 0, .y = 100 },
-        .{ .x = 100, .y = 100 },
-        .{ .x = 100, .y = 0 },
+    const square: Path = .{ .start = .{ .x = 0, .y = 0 }, .segments = &.{
+        .{ .line = .{ 0, 100 } },
+        .{ .line = .{ 100, 100 } },
+        .{ .line = .{ 100, 0 } },
     } };
 
     const center_color: Color = .{ .r = 255, .g = 0, .b = 0, .a = 255 };
@@ -959,11 +950,10 @@ test "fill gradient radial rotation tilts an off-center ellipse" {
     var t = try dvui.testing.init(.{});
     defer t.deinit();
 
-    const square: Path = .{ .points = &.{
-        .{ .x = 0, .y = 0 },
-        .{ .x = 0, .y = 100 },
-        .{ .x = 100, .y = 100 },
-        .{ .x = 100, .y = 0 },
+    const square: Path = .{ .start = .{ .x = 0, .y = 0 }, .segments = &.{
+        .{ .line = .{ 0, 100 } },
+        .{ .line = .{ 100, 100 } },
+        .{ .line = .{ 100, 0 } },
     } };
 
     const center_color: Color = .{ .r = 255, .g = 0, .b = 0, .a = 255 };
@@ -991,11 +981,10 @@ test "fill gradient anchor lets the gradient span a rect outside the shape's own
     var t = try dvui.testing.init(.{});
     defer t.deinit();
 
-    const small: Path = .{ .points = &.{
-        .{ .x = 190, .y = 0 },
-        .{ .x = 190, .y = 20 },
-        .{ .x = 200, .y = 20 },
-        .{ .x = 200, .y = 0 },
+    const small: Path = .{ .start = .{ .x = 190, .y = 0 }, .segments = &.{
+        .{ .line = .{ 190, 20 } },
+        .{ .line = .{ 200, 20 } },
+        .{ .line = .{ 200, 0 } },
     } };
 
     const left_color: Color = .{ .r = 255, .g = 0, .b = 0, .a = 255 };
@@ -1076,16 +1065,15 @@ test "stroke gradient" {
     var t = try dvui.testing.init(.{});
     defer t.deinit();
 
-    const line: Path = .{ .points = &.{
-        .{ .x = 0, .y = 50 },
-        .{ .x = 100, .y = 50 },
+    const line: Path = .{ .start = .{ .x = 0, .y = 50 }, .segments = &.{
+        .{ .line = .{ 100, 50 } },
     } };
 
     const left_color: Color = .{ .r = 255, .g = 0, .b = 0, .a = 255 };
     const right_color: Color = .{ .r = 0, .g = 0, .b = 255, .a = 255 };
 
     const lifo = dvui.currentWindow().lifo();
-    var triangles = try line.strokeTriangles(lifo, .{
+    var triangles = try Path.strokeTriangles(lifo, &.{line}, .{
         .thickness = 5,
         .color = .{ .gradient = .{ .linear = .{ .stops = &.{ .{ .color = left_color, .offset = 0 }, .{ .color = right_color, .offset = 1 } }, .angle_degrees = 0 } } },
     });

@@ -4,6 +4,7 @@ ptr: *anyopaque,
 width: u32,
 height: u32,
 format: TexturePixelFormat,
+color_space: TextureColorSpace,
 interpolation: TextureInterpolation,
 wrap_u: dvui.enums.TextureWrap,
 wrap_v: dvui.enums.TextureWrap,
@@ -14,9 +15,15 @@ pub const CreateOptions = struct {
     width: u32,
     height: u32,
     format: TexturePixelFormat = .rgba_32,
+    /// `null` means to use `TextureColorSpace.default(format)`.
+    color_space: ?TextureColorSpace = null,
     interpolation: TextureInterpolation = .linear,
     wrap_u: dvui.enums.TextureWrap = .clamp,
     wrap_v: dvui.enums.TextureWrap = .clamp,
+
+    pub fn resolveColorSpace(opts: CreateOptions) TextureColorSpace {
+        return opts.color_space orelse .default(opts.format);
+    }
 };
 
 /// A texture held by the backend that can be drawn onto.  See `dvui.Picture`.
@@ -25,6 +32,7 @@ pub const Target = struct {
     width: u32,
     height: u32,
     format: TexturePixelFormat,
+    color_space: TextureColorSpace,
     interpolation: TextureInterpolation,
     wrap_u: dvui.enums.TextureWrap,
     wrap_v: dvui.enums.TextureWrap,
@@ -60,8 +68,23 @@ pub const Target = struct {
         dvui.currentWindow().backend.textureClearTarget(self);
     }
 
+    /// True if the backend threw away this target, and it must be regenerated.
+    /// `target` does not need to be destroyed. See `Texture.lost`.
+    pub fn lost(target: Target) bool {
+        return dvui.currentWindow().backend.textureLostTarget(target);
+    }
+
     pub fn cast(t: Texture) Target {
-        return .{ .ptr = t.ptr, .width = t.width, .height = t.height, .format = t.format, .interpolation = t.interpolation, .wrap_u = t.wrap_u, .wrap_v = t.wrap_v };
+        return .{
+            .ptr = t.ptr,
+            .width = t.width,
+            .height = t.height,
+            .format = t.format,
+            .color_space = t.color_space,
+            .interpolation = t.interpolation,
+            .wrap_u = t.wrap_u,
+            .wrap_v = t.wrap_v,
+        };
     }
 };
 
@@ -221,7 +244,7 @@ pub const ImageSource = union(enum) {
             else => {},
         }
 
-        var h = dvui.fnv.init();
+        var h = dvui.Hasher.init(0);
         // .always hashes ptr (for uniqueness) and image dimensions so we can update the texture if dimensions stay the same
         const img_dimensions = self.size() catch Size{ .w = 0, .h = 0 };
         var dim: [2]u32 = .{ @trunc(img_dimensions.w), @trunc(img_dimensions.h) };
@@ -272,7 +295,8 @@ pub const ImageSource = union(enum) {
             // return texture directly
             .texture => |tex| return tex,
         };
-        if (dvui.textureGetCached(key)) |cached_texture| {
+        if (dvui.textureGetCached(key)) |cached_texture| blk: {
+            if (cached_texture.lost()) break :blk;
             // if invalidate = always, we update the texture using updateImageSource for efficency, otherwise return the cached Texture
             if (invalidate == .always) {
                 var tex_mut = cached_texture;
@@ -284,13 +308,15 @@ pub const ImageSource = union(enum) {
                     dvui.textureAddToCache(key, tex_mut);
                 }
                 return tex_mut;
-            } else return cached_texture;
-        } else {
-            // cache was empty we create a new Texture
-            const new_texture = try Texture.fromImageSource(self);
-            dvui.textureAddToCache(key, new_texture);
-            return new_texture;
+            }
+
+            return cached_texture;
         }
+
+        // cache was empty we create a new Texture
+        const new_texture = try Texture.fromImageSource(self);
+        dvui.textureAddToCache(key, new_texture);
+        return new_texture;
     }
 
     /// Get the size of a raster image.  If source is .imageFile, this only decodes
@@ -379,20 +405,39 @@ pub fn fromPixelsPMA(pma: []const Color.PMA, width: u32, height: u32, interpolat
 ///
 /// Remember to destroy the texture at some point, see `destroyLater`.
 ///
+/// If `maybe_pixels` is non-`null`, it specifies the intial contents of the
+/// texture, in the same format as is expected by `Texture.update`. Otherwise,
+/// the initial contents of the texture are unspecified.
+///
 /// Only valid between `Window.begin` and `Window.end`.
-pub fn create(pixels: []const Color.PMA, options: CreateOptions) TextureError!Texture {
-    if (pixels.len != options.width * options.height) {
-        dvui.log.err("Texture was created with an incorrect amount of pixels, expected {d} but got {d} (w: {d}, h: {d})", .{ pixels.len, options.width * options.height, options.width, options.height });
+pub fn create(maybe_pixels: ?[]const Color.PMA, options: CreateOptions) TextureError!Texture {
+    if (maybe_pixels) |pixels| {
+        if (pixels.len != options.width * options.height) {
+            dvui.log.err("Texture was created with an incorrect amount of pixels, expected {d} but got {d} (w: {d}, h: {d})", .{ pixels.len, options.width * options.height, options.width, options.height });
+        }
     }
     dvui.currentWindow().render_stats.textures_created += 1;
-    return dvui.currentWindow().backend.textureCreate(@ptrCast(pixels.ptr), options);
+    return dvui.currentWindow().backend.textureCreate(@ptrCast(maybe_pixels), options);
 }
 
 pub fn cast(t: Target) Texture {
-    return .{ .ptr = t.ptr, .width = t.width, .height = t.height, .format = t.format, .interpolation = t.interpolation, .wrap_u = t.wrap_u, .wrap_v = t.wrap_v };
+    return .{
+        .ptr = t.ptr,
+        .width = t.width,
+        .height = t.height,
+        .format = t.format,
+        .color_space = t.color_space,
+        .interpolation = t.interpolation,
+        .wrap_u = t.wrap_u,
+        .wrap_v = t.wrap_v,
+    };
 }
 
 /// Update a texture that was created with `textureCreate`.
+///
+/// The pixel data is assumed to be packed (i.e. the row stride is equal to the
+/// width multiplied by the number of bytes per pixel). If the pixel format
+/// contains multiple planes, they are assumed to be tightly packed in `pma`.
 ///
 /// If the backend does not support updating textures, it will be destroyed and
 /// recreated, changing the pointer inside tex.
@@ -403,7 +448,15 @@ pub fn update(tex: *Texture, pma: []const Color.PMA) !void {
     dvui.currentWindow().backend.textureUpdate(tex.*, @ptrCast(pma.ptr)) catch |err| {
         // texture update not supported by backend, destroy and create texture
         if (err == TextureError.NotImplemented) {
-            const new_tex = try create(pma, .{ .width = tex.width, .height = tex.height, .interpolation = tex.interpolation, .format = tex.format, .wrap_u = tex.wrap_u, .wrap_v = tex.wrap_v });
+            const new_tex = try create(pma, .{
+                .width = tex.width,
+                .height = tex.height,
+                .interpolation = tex.interpolation,
+                .format = tex.format,
+                .color_space = tex.color_space,
+                .wrap_u = tex.wrap_u,
+                .wrap_v = tex.wrap_v,
+            });
             destroyLater(tex.*);
             tex.* = new_tex;
         } else {
@@ -413,8 +466,13 @@ pub fn update(tex: *Texture, pma: []const Color.PMA) !void {
 }
 
 /// Update a sub-rectangle of a texture from raw PMA pixel data.
+///
 /// The full pixel buffer must be passed (same as for `update`); only the
 /// rows/columns within the given rect will be uploaded.
+///
+/// The pixel data is assumed to be packed (i.e. the row stride is equal to the
+/// width multiplied by the number of bytes per pixel). If the pixel format
+/// contains multiple planes, they are assumed to be tightly packed in `pma`.
 ///
 /// Falls back to a full `update` if the backend does not support sub-rect
 /// updates.
@@ -430,6 +488,26 @@ pub fn updateSubRect(tex: *Texture, pma: [*]const u8, x: u32, y: u32, w: u32, h:
             return err;
         }
     };
+}
+
+pub const PlaneUpdate = struct {
+    /// Raw pixel data in the appropriate format for this plane.
+    pixels: [*]const u8,
+    /// Number of bytes between each row of pixel data.
+    stride: u32,
+};
+
+/// Update a texture that was created with `textureCreate`.
+///
+/// Each plane of the texture (based on its pixel format) is given separately,
+/// and therefore need not be packed together in memory. Each plane may specify
+/// an arbitrary pitch, so, unlike `update`, rows are not required to be tightly
+/// packed.
+///
+/// This function is valid even for pixel formats containing a single plane, for
+/// which it may be useful if pixel rows are not tightly packed in memory.
+pub fn updatePlanar(tex: *Texture, planes: []const PlaneUpdate) !void {
+    try dvui.currentWindow().backend.textureUpdatePlanar(tex.*, planes);
 }
 
 /// Read pixels from texture created with `textureCreateTarget`.
@@ -478,6 +556,15 @@ pub fn destroyLater(texture: Texture) void {
     };
 }
 
+/// True if the backend threw away this texture, and it must be regenerated.
+/// `texture` does not need to be destroyed.
+///
+/// Currently only happens on web (js event "webglcontextlost"), typically in a
+/// background tab on mobile.
+pub fn lost(texture: Texture) bool {
+    return dvui.currentWindow().backend.textureLost(texture);
+}
+
 const std = @import("std");
 const dvui = @import("dvui.zig");
 
@@ -485,6 +572,7 @@ const Size = dvui.Size;
 const Color = dvui.Color;
 const TextureInterpolation = dvui.enums.TextureInterpolation;
 const TexturePixelFormat = dvui.enums.TexturePixelFormat;
+const TextureColorSpace = dvui.enums.TextureColorSpace;
 
 const TextureError = dvui.Backend.TextureError;
 const StbImageError = dvui.StbImageError;

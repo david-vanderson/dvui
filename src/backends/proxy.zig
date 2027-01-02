@@ -91,9 +91,9 @@ pub fn drawClippedTriangles(_: *ProxyBackend, texture: ?dvui.Texture, vtx: []con
     }
 }
 
-pub fn textureCreate(_: *ProxyBackend, pixels: [*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
+pub fn textureCreate(_: *ProxyBackend, maybe_pixels: ?[*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
     const b = proxy_bridge.bridge orelse return error.TextureCreate;
-    const desc = b.texture_create(bridgeCtx(b), pixels, proxy_bridge.createOptionsFrom(options));
+    const desc = b.texture_create(bridgeCtx(b), maybe_pixels, proxy_bridge.createOptionsFrom(options));
     return proxy_bridge.textureFromDesc(desc) catch error.TextureCreate;
 }
 
@@ -194,11 +194,9 @@ pub fn textInputRect(_: *ProxyBackend, rect: ?dvui.Rect.Natural) void {
 
 pub fn renderPresent(_: *ProxyBackend) void {}
 
-pub fn clipboardText(self: *ProxyBackend) ![]const u8 {
+pub fn clipboardPasteRequest(_: *ProxyBackend) !void {
     const b = try bridgeGeneric();
-    const slice = b.clipboard_text(bridgeCtx(b));
-    if (slice.len == 0) return "";
-    return try self.arena.dupe(u8, slice.ptr[0..slice.len]);
+    b.clipboard_paste_request(bridgeCtx(b));
 }
 
 pub fn clipboardTextSet(_: *ProxyBackend, text: []const u8) !void {

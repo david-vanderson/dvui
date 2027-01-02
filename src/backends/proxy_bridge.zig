@@ -20,6 +20,7 @@ pub const CreateOptions = extern struct {
     width: u32,
     height: u32,
     format: u8,
+    color_space: u8,
     interpolation: u8,
     wrap_u: u8,
     wrap_v: u8,
@@ -56,7 +57,7 @@ pub const RenderBridge = extern struct {
 
     texture_create: *const fn (
         ctx: ?*anyopaque,
-        pixels: [*]const u8,
+        pixels: ?[*]const u8,
         options: CreateOptions,
     ) callconv(.c) TextureDesc,
 
@@ -92,7 +93,7 @@ pub const RenderBridge = extern struct {
     window_size: *const fn (ctx: ?*anyopaque) callconv(.c) SizePair,
     content_scale: *const fn (ctx: ?*anyopaque) callconv(.c) f32,
 
-    clipboard_text: *const fn (ctx: ?*anyopaque) callconv(.c) TextSlice,
+    clipboard_paste_request: *const fn (ctx: ?*anyopaque) callconv(.c) void,
     clipboard_text_set: *const fn (ctx: ?*anyopaque, text: [*]const u8, text_len: usize) callconv(.c) u8,
     open_url: *const fn (ctx: ?*anyopaque, url: [*]const u8, url_len: usize, new_window: u8) callconv(.c) u8,
 
@@ -121,6 +122,7 @@ pub fn createOptionsFrom(options: dvui.Texture.CreateOptions) CreateOptions {
         .width = options.width,
         .height = options.height,
         .format = @backingInt(options.format),
+        .color_space = @backingInt(options.color_space orelse dvui.enums.TextureColorSpace.default(options.format)),
         .interpolation = @backingInt(options.interpolation),
         .wrap_u = @backingInt(options.wrap_u),
         .wrap_v = @backingInt(options.wrap_v),
@@ -158,6 +160,7 @@ pub fn textureFromDesc(desc: TextureDesc) error{TextureCreate}!dvui.Texture {
         .width = desc.width,
         .height = desc.height,
         .format = @fromBackingInt(@intCast(desc.format)),
+        .color_space = .default(@fromBackingInt(@intCast(desc.format))),
         .interpolation = @fromBackingInt(@intCast(desc.interpolation)),
         .wrap_u = @fromBackingInt(@intCast(desc.wrap_u)),
         .wrap_v = @fromBackingInt(@intCast(desc.wrap_v)),
@@ -171,6 +174,7 @@ pub fn targetFromDesc(desc: TextureDesc) error{TextureCreate}!dvui.TextureTarget
         .width = desc.width,
         .height = desc.height,
         .format = @fromBackingInt(@intCast(desc.format)),
+        .color_space = .default(@fromBackingInt(@intCast(desc.format))),
         .interpolation = @fromBackingInt(@intCast(desc.interpolation)),
         .wrap_u = @fromBackingInt(@intCast(desc.wrap_u)),
         .wrap_v = @fromBackingInt(@intCast(desc.wrap_v)),

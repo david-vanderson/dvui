@@ -30,7 +30,7 @@ const Scene = struct {
         const vk_alloc = renderer.vulkanAllocationCallbacks();
 
         const push_range = vk.PushConstantRange{
-            .stage_flags = .{ .vertex_bit = true },
+            .stage_flags = .{ .vertex = true },
             .offset = 0,
             .size = @sizeOf(PushConstants),
         };
@@ -54,8 +54,8 @@ const Scene = struct {
         defer device.destroyShaderModule(fragment_module, vk_alloc);
 
         const stages = [_]vk.PipelineShaderStageCreateInfo{
-            .{ .stage = .{ .vertex_bit = true }, .module = vertex_module, .p_name = "main" },
-            .{ .stage = .{ .fragment_bit = true }, .module = fragment_module, .p_name = "main" },
+            .{ .stage = .{ .vertex = true }, .module = vertex_module, .p_name = "main" },
+            .{ .stage = .{ .fragment = true }, .module = fragment_module, .p_name = "main" },
         };
         const vertex_input = vk.PipelineVertexInputStateCreateInfo{};
         const input_assembly = vk.PipelineInputAssemblyStateCreateInfo{
@@ -83,7 +83,7 @@ const Scene = struct {
             .line_width = 1,
         };
         const multisample = vk.PipelineMultisampleStateCreateInfo{
-            .rasterization_samples = .{ .@"1_bit" = true },
+            .rasterization_samples = .{ .@"1" = true },
             .sample_shading_enable = .false,
             .min_sample_shading = 1,
             .alpha_to_coverage_enable = .false,
@@ -117,7 +117,7 @@ const Scene = struct {
             .src_alpha_blend_factor = .one,
             .dst_alpha_blend_factor = .zero,
             .alpha_blend_op = .add,
-            .color_write_mask = .{ .r_bit = true, .g_bit = true, .b_bit = true, .a_bit = true },
+            .color_write_mask = .{ .r = true, .g = true, .b = true, .a = true },
         };
         const color_blend = vk.PipelineColorBlendStateCreateInfo{
             .logic_op_enable = .false,
@@ -145,7 +145,7 @@ const Scene = struct {
                     .stencil_attachment_format = target.stencil_format,
                 };
                 pipeline_p_next = &pipeline_rendering;
-                break :dynamic .null_handle;
+                break :dynamic .null;
             },
         };
         const pipeline_info = [_]vk.GraphicsPipelineCreateInfo{.{
@@ -163,11 +163,11 @@ const Scene = struct {
             .layout = pipeline_layout,
             .render_pass = render_pass,
             .subpass = 0,
-            .base_pipeline_handle = .null_handle,
+            .base_pipeline_handle = .null,
             .base_pipeline_index = -1,
         }};
         var pipelines: [1]vk.Pipeline = undefined;
-        _ = try device.createGraphicsPipelines(.null_handle, &pipeline_info, vk_alloc, &pipelines);
+        _ = try device.createGraphicsPipelines(.null, &pipeline_info, vk_alloc, &pipelines);
 
         return .{
             .device = device,
@@ -200,7 +200,7 @@ const Scene = struct {
             .angle = angle,
             .aspect = @as(f32, @floatFromInt(frame.extent.width)) / @as(f32, @floatFromInt(frame.extent.height)),
         };
-        frame.device.cmdPushConstants(frame.command_buffer, self.pipeline_layout, .{ .vertex_bit = true }, 0, @sizeOf(PushConstants), &push);
+        frame.device.cmdPushConstants(frame.command_buffer, self.pipeline_layout, .{ .vertex = true }, 0, @sizeOf(PushConstants), &push);
         frame.device.cmdDraw(frame.command_buffer, 36, 1, 0, 0);
     }
 };
@@ -309,7 +309,7 @@ fn dvuiStuff(renderer: *dvui.render_backend, use_dynamic_rendering: bool) void {
     var float = dvui.floatingWindow(@src(), .{}, .{ .max_size_content = .{ .w = 400, .h = 400 } });
     defer float.deinit();
 
-    float.dragAreaSet(dvui.windowHeader("Floating Window", "", null));
+    float.dragAreaSet(dvui.windowHeader(.{ .title = "Floating Window" }));
 
     var scroll = dvui.scrollArea(@src(), .{}, .{ .expand = .both });
     defer scroll.deinit();

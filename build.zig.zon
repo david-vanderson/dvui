@@ -25,38 +25,33 @@
             .hash = "SDL-2.32.10-JToi34a4EgEYfCUCjSrKCF6Kmryc7Km9YP6k1qEyDMAz",
         },
         .sdl3 = .{
-            .url = "git+https://github.com/allyourcodebase/SDL?ref=main#c487899ddf4fb116e090b6c03d1acf190190124c",
-            .hash = "sdl-1.0.12+3.4.18-i4QD0RgPqgDRMeF4ALfge3F7OdExzop5V1Qer82VQuOm",
+            .url = "git+https://github.com/allyourcodebase/SDL?ref=main#ffcd6a641253a980b0a44aabf4d8ca25283e4ff5",
+            .hash = "sdl-1.3.0-dev+3.4.22-i4QD0Qc9FQCta8sSUkhoGOoETbXlpGZlZg-Q1ykdHNoU",
             .lazy = true,
         },
         .freetype = .{
-            .url = "git+https://github.com/david-vanderson/freetype#4938878b58e8481bc11ac52d6fe10a7cf6c3c7d5",
-            .hash = "freetype-2.14.1-alzUkceCqgDRZIP8PnxnNCd8jwfbwY0k1VhlTV2O5Ivo",
+            .url = "git+https://github.com/david-vanderson/freetype#9d13280af0274ad9245fe699e90a93b310858eb8",
+            .hash = "freetype-2.14.1-alzUkQKDqgApF1Bg6yxriotnpdJ8Pqoc6VcuQunP6QH5",
             .lazy = true,
         },
         .raylib = .{
-            .url = "git+https://github.com/raysan5/raylib#2dee47282ae75d241759cc35f22e4768dcd092be",
-            .hash = "raylib-6.0.0-whq8uM2eNwXVGGNZwCSIfww2flgpamJLoaJ9Tau5lbJa",
+            .url = "git+https://github.com/raysan5/raylib#b540c134a4cf69af11be7a5940b3ef77515acba6",
+            .hash = "raylib-6.0.0-whq8uG2FPwUmYUK9WqDGGcuTT65jtzkbNjqQhaPMZDri",
+            .lazy = true,
+        },
+        .emsdk = .{
+            .url = "https://github.com/emscripten-core/emsdk/archive/refs/tags/4.0.9.tar.gz",
+            .hash = "N-V-__8AAJl1DwBezhYo_VE6f53mPVm00R-Fk28NPW7P14EQ",
             .lazy = true,
         },
         .wio = .{
-            .url = "git+https://github.com/ypsvlq/wio.git#e923d9051d2fae9125bcd3b255cea7f28105dcb3",
-            .hash = "wio-0.0.0-8xHrr3oTCAAXDVug4r82SZYOjCKJUdLU2JlUrwjCQee_",
+            .url = "git+https://github.com/ypsvlq/wio.git#41b0862b7d54530ca510b1d97ee374210283c44f",
+            .hash = "wio-0.0.0-8xHrrz1PCACz_PPCSQ39acFzcuTTQ1UbbtS_l8Rv6H6k",
             .lazy = true,
         },
         .opengl = .{
             .url = "git+https://github.com/ypsvlq/opengl#659d2da5fcb911981d410f34d0d4236a39685065",
             .hash = "opengl-0.0.0-_Vp8-BvwKgAaj2cWMaOMKT8VFoLx0AP9kX519_4WUaV7",
-            .lazy = true,
-        },
-        .vulkan = .{
-            .url = "git+https://github.com/Snektron/vulkan-zig#ff62f6efc7b966f91c0b4ea7a2394c8cca7892e5",
-            .hash = "vulkan-0.0.0-r7Ytx_6DAwDB1QJAbIew5IzR2PiiAtJENX5kdJHf449X",
-            .lazy = true,
-        },
-        .vulkan_headers = .{
-            .url = "https://github.com/KhronosGroup/Vulkan-Headers/archive/3dda5a1a87b62fdf3baf4680edc41c00e85a7a22.tar.gz",
-            .hash = "N-V-__8AAB3SBAKySRcX3yPGLhjKZreuo_mCzCTRBgkE1e-v",
             .lazy = true,
         },
         //used in the raylib-ontop example
@@ -73,16 +68,24 @@
         },
         // for rendering tvg icons
         .svg2tvg = .{
-            .url = "git+https://github.com/nat3Github/zig-lib-svg2tvg#b41ef1eb5b432c9026deaad31046789247a1fe29",
-            .hash = "svg2tvg-0.0.0-HpMZuXH9BQA3K8zSdy8LfbrbuWwOYyZdvQa55n2KTCbv",
-            .lazy = true,
+            .url = "git+https://github.com/nat3Github/zig-lib-svg2tvg#83e66028287e9fb84bd0ee10eaab5fb0e40d8baa",
+            .hash = "svg2tvg-0.0.0-HpMZuXb_CQDU9IZ2ohBoxwfC4_unmDjzqYFCxcN0-ybo",
         },
         .accesskit = .{
             .url = "https://github.com/AccessKit/accesskit-c/releases/download/0.23.0/accesskit-c-0.23.0.zip",
             .hash = "N-V-__8AAEFGZhErLHq9UH3Pw21WPLBLfjYaqLIboPjbQHTB",
             .lazy = true,
         },
-
+        .vulkan = .{
+            .url = "git+https://github.com/Snektron/vulkan-zig#6727ebe2c764eb621a2b56c460b4acded72e76fd",
+            .hash = "vulkan-0.0.0-r7Ytx_KJAwA4dG8cx7pUBhfdqz80XWCV7xsCFHCA1upR",
+            .lazy = true,
+        },
+        .vulkan_headers = .{
+            .url = "https://github.com/KhronosGroup/Vulkan-Headers/archive/27673755cc88467e5d201001df7152475275a97f.tar.gz",
+            .hash = "N-V-__8AAIpajwKWNn9KQcY_hOcToYp6D4P-x9Nf4V1uFC2u",
+            .lazy = true,
+        },
         // Experimental zig bindings, any zig based backend will be located here
         .raylib_zig = .{
             .url = "git+https://github.com/raylib-zig/raylib-zig#f6de93c03197260df941b36ddf3b8dab12bcd393",
@@ -119,13 +122,18 @@
             .lazy = true,
         },
         .pugl = .{
-            .url = "git+https://github.com/bandithedoge/pugl.zig#fed6bb5f3c98e43a85736ea0574714cab35b5f1c",
-            .hash = "pugl-0.1.0-CUvtTqRjAQAQ2sX-zW39HvOnN8MLoyJQneShRiBG8F4n",
+            .url = "git+https://github.com/bandithedoge/pugl.zig.git#6da6b192b567033f22ff731e6e60b74efedcda6c",
+            .hash = "pugl-0.1.0-CUvtTrt4AQCSOZUHA06CYXroiRo6R4KKifyrmf_Wg7MS",
             .lazy = true,
         },
         .translate_c = .{
-            .url = "git+https://codeberg.org/ziglang/translate-c?ref=zig-0.17.x#02ff0c523fb92a38939b04d0145c4a9602a74d56",
-            .hash = "translate_c-2.0.0-Q_BUWltOBwBYABF84EUL208pIFeUIwbBs29FmVBaafN5",
+            .url = "https://pkg.hexops.org/pkg/thirdparty/translate-c/97e75c54c6a70c7edd0f80ed138c7501f7e6bfdb.tar.gz",
+            .hash = "translate_c-3.0.0-dev.5-Q_BUWrNrBwAUdJRx9GiviM-EpTLd5J3WfRCBdKTnevvD",
+        },
+        .rc = .{
+            .url = "git+https://codeberg.org/ziglang/rc#f71a274b4848f9dac14fe70489796bfe1c9af8a4",
+            .hash = "rc-2.0.0-dev.4-rMftL4KFAADVd8T9Rkg0bf-Q6VwJ2L4vyBUMscWFl2ae",
+            .lazy = true,
         },
     },
 }

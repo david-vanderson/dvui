@@ -262,6 +262,9 @@ const FrameUploads = struct {
     }
 
     pub fn addUploads(self: *FrameUploads) void {
+        // vulkan spec disallows uploading zero size
+        if (self.index.len == 0) return;
+
         const copy_pass = self.copy_pass.?;
 
         self.vertex.addUploads(copy_pass);
@@ -348,6 +351,7 @@ rendertarget_pipeline: *c.SDL_GPUGraphicsPipeline = undefined,
 external_cmdbuffer: bool = false,
 cmd: ?*c.SDL_GPUCommandBuffer = null,
 swapchain_texture: ?*c.SDL_GPUTexture = null,
+swapchain_size: ?dvui.Size.Physical = null,
 current_render_target: ?*BackendTextureTarget = null,
 current_render_target_size: ?dvui.Size.Physical = null,
 current_render_pass: ?*c.SDL_GPURenderPass = null,
@@ -390,6 +394,7 @@ last_window_size: dvui.Size.Natural = .{ .w = 800, .h = 600 },
 cursor_last: dvui.enums.Cursor = .arrow,
 cursor_backing: [cursor_enum_count]?*c.SDL_Cursor = @splat(null),
 cursor_backing_tried: [cursor_enum_count]bool = @splat(false),
+paste_requested: bool = false,
 arena: std.mem.Allocator = undefined,
 textures_arena: std.heap.ArenaAllocator = undefined,
 
@@ -1064,11 +1069,11 @@ pub fn deinit(self: *SDLBackend) void {
 
     c.SDL_ReleaseGPUTransferBuffer(self.device, self.texture_transfer_buffer);
 
+    c.SDL_ReleaseGPUGraphicsPipeline(self.device, self.swapchain_pipeline);
+    c.SDL_ReleaseGPUGraphicsPipeline(self.device, self.rendertarget_pipeline);
+
     if (self.we_own_window) {
         // Release GPU resources
-        c.SDL_ReleaseGPUGraphicsPipeline(self.device, self.swapchain_pipeline);
-        c.SDL_ReleaseGPUGraphicsPipeline(self.device, self.rendertarget_pipeline);
-
         c.SDL_DestroyGPUDevice(self.device);
         c.SDL_DestroyWindow(self.window);
         c.SDL_Quit();
@@ -1100,15 +1105,8 @@ pub fn sleep(self: *SDLBackend, ns: u64) void {
     std.Io.Clock.Duration.sleep(.{ .clock = .awake, .raw = .fromNanoseconds(ns) }, self.io) catch {};
 }
 
-pub fn clipboardText(self: *SDLBackend) ![]const u8 {
-    const p = c.SDL_GetClipboardText();
-    defer c.SDL_free(p); // must free even on error
-
-    const str = std.mem.span(p);
-    // Log error, but don't fail the application
-    if (str.len == 0) logErr("SDL_GetClipboardText in clipboardText") catch {};
-
-    return try self.arena.dupe(u8, str);
+pub fn clipboardPasteRequest(self: *SDLBackend) !void {
+    self.paste_requested = true; // handled in begin()
 }
 
 pub fn clipboardTextSet(self: *SDLBackend, text: []const u8) !void {
@@ -1140,6 +1138,24 @@ pub fn begin(self: *SDLBackend, arena: std.mem.Allocator) !void {
     self.arena = arena;
     self.frame_uploads.reset();
     self.manage_backend_tracking.reset_begin();
+
+    if (self.paste_requested) blk: {
+        self.paste_requested = false;
+        if (c.SDL_HasClipboardText() == (if (sdl3) false else 0)) break :blk;
+
+        const p = c.SDL_GetClipboardText();
+        defer c.SDL_free(p); // must free even on error
+
+        const str = std.mem.span(p);
+        // Log error, but don't fail the application
+        if (str.len == 0) {
+            logErr("SDL_GetClipboardText in clipboardText") catch {};
+            break :blk;
+        }
+
+        _ = try dvui.currentWindow().addEventText(.{ .text = self.arena.dupe(u8, str) catch "Paste Error" });
+    }
+
     if (self.cmd != null) {
         self.external_cmdbuffer = true;
         return;
@@ -1164,6 +1180,8 @@ pub fn begin(self: *SDLBackend, arena: std.mem.Allocator) !void {
         self.swapchain_texture = null;
         return;
     }
+
+    self.swapchain_size = .{ .w = @floatFromInt(swapchain_w), .h = @floatFromInt(swapchain_h) };
 }
 
 pub fn finishRenderingCurrentTarget(self: *SDLBackend, final: bool) !void {
@@ -1212,11 +1230,14 @@ pub fn finishRenderingCurrentTarget(self: *SDLBackend, final: bool) !void {
     c.SDL_BindGPUVertexBuffers(self.current_render_pass, 0, &vertexBuffer, 1);
     c.SDL_BindGPUIndexBuffer(self.current_render_pass, &indexBuffer, IndexElementSize);
 
-    var screenScissor = c.SDL_Rect{
+    // Usually last_pixel_size works, but sometimes (like full-screening a mac
+    // app) it can be out of date, that's why we track swapchain_size
+    const size = if (self.current_render_target_size) |s| s else self.swapchain_size orelse self.last_pixel_size;
+    var targetScissor = c.SDL_Rect{
         .x = 0,
         .y = 0,
-        .h = @trunc(self.last_pixel_size.h),
-        .w = @trunc(self.last_pixel_size.w),
+        .h = @trunc(size.h),
+        .w = @trunc(size.w),
     };
 
     for (self.frame_uploads.draws.items, 0..) |draw, i| {
@@ -1228,7 +1249,7 @@ pub fn finishRenderingCurrentTarget(self: *SDLBackend, final: bool) !void {
         if (draw.scissor) |*scissor| {
             c.SDL_SetGPUScissor(self.current_render_pass, scissor);
         } else {
-            c.SDL_SetGPUScissor(self.current_render_pass, &screenScissor);
+            c.SDL_SetGPUScissor(self.current_render_pass, &targetScissor);
         }
 
         c.SDL_BindGPUFragmentSamplers(self.current_render_pass, 0, &binding, 1);
@@ -1322,9 +1343,9 @@ pub fn createTextureTransferBuffer(self: *SDLBackend) !void {
     log.info("Transfer buffer created: {} bytes", .{self.texture_transfer_buffer_size});
 }
 
-pub fn textureCreate(self: *SDLBackend, pixels: [*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
-    if (options.format != .rgba_32) {
-        log.err("textureCreate currently only supports pixel format .rgba_32", .{});
+pub fn textureCreate(self: *SDLBackend, maybe_pixels: ?[*]const u8, options: dvui.Texture.CreateOptions) !dvui.Texture {
+    if (options.format != .rgba_32 or options.resolveColorSpace() != .srgb) {
+        log.err("textureCreate currently only supports pixel format .rgba_32 with color space .srgb", .{});
         return dvui.Backend.TextureError.TextureCreate;
     }
 
@@ -1349,20 +1370,21 @@ pub fn textureCreate(self: *SDLBackend, pixels: [*]const u8, options: dvui.Textu
     errdefer c.SDL_ReleaseGPUTexture(self.device, texture);
 
     // 4. Upload to GP   // 3. Map and copy pixel data to shared transfer buffer
-    const mapped = c.SDL_MapGPUTransferBuffer(
-        self.device,
-        self.texture_transfer_buffer,
-        false,
-    ) orelse {
-        log.err("Failed to map transfer buffer: {s}", .{c.SDL_GetError()});
-        return error.TextureCreate;
-    };
-
-    @memcpy(
-        @as([*]u8, @ptrCast(mapped))[0 .. options.width * options.height * 4],
-        pixels[0 .. options.width * options.height * 4],
-    );
-    c.SDL_UnmapGPUTransferBuffer(self.device, self.texture_transfer_buffer);
+    if (maybe_pixels) |pixels| {
+        const mapped = c.SDL_MapGPUTransferBuffer(
+            self.device,
+            self.texture_transfer_buffer,
+            false,
+        ) orelse {
+            log.err("Failed to map transfer buffer: {s}", .{c.SDL_GetError()});
+            return error.TextureCreate;
+        };
+        defer c.SDL_UnmapGPUTransferBuffer(self.device, self.texture_transfer_buffer);
+        @memcpy(
+            @as([*]u8, @ptrCast(mapped))[0 .. options.width * options.height * 4],
+            pixels[0 .. options.width * options.height * 4],
+        );
+    }
 
     // 4. Upload to GPU
     const cmd_buffer = c.SDL_AcquireGPUCommandBuffer(self.device) orelse {
@@ -1439,11 +1461,12 @@ pub fn textureCreate(self: *SDLBackend, pixels: [*]const u8, options: dvui.Textu
 
     // log.info("texture created size {d}x{d} 0x{x}", .{ width, height, @intFromPtr(backendTexture.texture) });
 
-    return dvui.Texture{
+    return .{
         .ptr = backendTexture,
         .width = options.width,
         .height = options.height,
         .format = options.format,
+        .color_space = options.resolveColorSpace(),
         .interpolation = options.interpolation,
         .wrap_u = options.wrap_u,
         .wrap_v = options.wrap_v,
@@ -1457,8 +1480,8 @@ const BackendTextureTarget = struct {
 };
 
 pub fn textureCreateTarget(self: *SDLBackend, options: dvui.Texture.CreateOptions) !dvui.TextureTarget {
-    if (options.format != .rgba_32) {
-        log.err("textureCreateTarget currently only supports pixel format .rgba_32", .{});
+    if (options.format != .rgba_32 or options.resolveColorSpace() != .srgb) {
+        log.err("textureCreateTarget currently only supports pixel format .rgba_32 with color space .srgb", .{});
         return dvui.Backend.TextureError.TextureCreate;
     }
 
@@ -1511,11 +1534,12 @@ pub fn textureCreateTarget(self: *SDLBackend, options: dvui.Texture.CreateOption
         },
     };
 
-    return dvui.TextureTarget{
+    return .{
         .ptr = backendTexture,
         .width = options.width,
         .height = options.height,
         .format = options.format,
+        .color_space = options.resolveColorSpace(),
         .interpolation = options.interpolation,
         .wrap_u = options.wrap_u,
         .wrap_v = options.wrap_v,
@@ -1827,7 +1851,11 @@ pub fn addEvent(self: *SDLBackend, win: *dvui.Window, event: c.SDL_Event) !bool 
                 return false;
             }
 
-            return try win.addEventMouseButton(SDL_mouse_button_to_dvui(event.button.button), .press);
+            return try win.addEventPointer(.{
+                .button = SDL_mouse_button_to_dvui(event.button.button),
+                .action = .press,
+                .clicks = event.button.clicks,
+            });
         },
         c.SDL_EVENT_MOUSE_BUTTON_UP => {
             const touch = event.motion.which == c.SDL_TOUCH_MOUSEID;
@@ -1842,7 +1870,11 @@ pub fn addEvent(self: *SDLBackend, win: *dvui.Window, event: c.SDL_Event) !bool 
                 return false;
             }
 
-            return try win.addEventMouseButton(SDL_mouse_button_to_dvui(event.button.button), .release);
+            return try win.addEventPointer(.{
+                .button = SDL_mouse_button_to_dvui(event.button.button),
+                .action = .release,
+                .clicks = event.button.clicks,
+            });
         },
         c.SDL_EVENT_MOUSE_WHEEL => {
             // .precise added in 2.0.18
@@ -1982,6 +2014,14 @@ pub fn SDL_keymod_to_dvui(keymod: u16) dvui.enums.Mod {
     return @as(dvui.enums.Mod, @fromBackingInt(@intCast(m)));
 }
 
+test "SDL plus key is distinct from equals and keypad plus" {
+    try std.testing.expectEqual(dvui.enums.Key.equal, SDL_keysym_to_dvui(c.SDLK_EQUALS));
+    try std.testing.expectEqual(dvui.enums.Key.kp_add, SDL_keysym_to_dvui(c.SDLK_KP_PLUS));
+    try std.testing.expectEqual(dvui.enums.Key.minus, SDL_keysym_to_dvui(c.SDLK_MINUS));
+    try std.testing.expect(SDL_keymod_to_dvui(c.SDL_KMOD_LSHIFT).shift());
+    try std.testing.expectEqualStrings("plus", @tagName(SDL_keysym_to_dvui(c.SDLK_PLUS)));
+}
+
 pub fn SDL_keysym_to_dvui(keysym: i32) dvui.enums.Key {
     return switch (keysym) {
         c.SDLK_A => .a,
@@ -2082,6 +2122,7 @@ pub fn SDL_keysym_to_dvui(keysym: i32) dvui.enums.Key {
         c.SDLK_BACKSPACE => .backspace,
         c.SDLK_SPACE => .space,
         c.SDLK_MINUS => .minus,
+        c.SDLK_PLUS => .plus,
         c.SDLK_EQUALS => .equal,
         c.SDLK_LEFTBRACKET => .left_bracket,
         c.SDLK_RIGHTBRACKET => .right_bracket,

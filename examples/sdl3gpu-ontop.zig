@@ -59,6 +59,7 @@ pub fn main(main_init: std.process.Init) !void {
         // if cmd is set before calling begin() we are responsible for submitting it
         backend.cmd = cmd;
         backend.swapchain_texture = swapchain_texture;
+        backend.swapchain_size = .{ .w = @floatFromInt(swapchain_w), .h = @floatFromInt(swapchain_h) };
 
         // marks the beginning of a frame for dvui, can call dvui functions after this
         const ret = std.Io.Clock.boot.now(main_init.io);
@@ -137,7 +138,7 @@ fn dvui_floating_stuff() void {
     var float = dvui.floatingWindow(@src(), .{}, .{ .max_size_content = .{ .w = 400, .h = 400 } });
     defer float.deinit();
 
-    float.dragAreaSet(dvui.windowHeader("Floating Window", "", null));
+    float.dragAreaSet(dvui.windowHeader(.{ .title = "Floating Window" }));
 
     var scroll = dvui.scrollArea(@src(), .{}, .{ .expand = .both });
     defer scroll.deinit();
