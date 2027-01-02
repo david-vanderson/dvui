@@ -5363,7 +5363,39 @@ pub var checkbox_defaults: Options = .{
     .padding = Rect.all(6),
 };
 
+/// The state of a checkbox. `mixed` is for a checkbox that stands for several
+/// others whose states differ, as one that selects all of a list where some are
+/// selected.
+pub const CheckState = enum {
+    off,
+    on,
+    mixed,
+
+    pub fn fromBool(checked: bool) CheckState {
+        return if (checked) .on else .off;
+    }
+
+    /// The state a click leaves: `off` and `mixed` become `on`, `on` becomes
+    /// `off`. A click never leaves `mixed`; the caller sets it.
+    pub fn clicked(self: CheckState) CheckState {
+        return switch (self) {
+            .off, .mixed => .on,
+            .on => .off,
+        };
+    }
+};
+
+/// A checkbox of two states, on and off. Returns true if it was clicked.
 pub fn checkbox(src: std.builtin.SourceLocation, target: *bool, label_str: ?[]const u8, opts: Options) bool {
+    var state: CheckState = .fromBool(target.*);
+    const ret = checkboxState(src, &state, label_str, opts);
+    target.* = state == .on;
+    return ret;
+}
+
+/// A checkbox of three states: on, off and mixed. A click sets `target` to
+/// `target.clicked()` and returns true; the caller may then set it otherwise.
+pub fn checkboxState(src: std.builtin.SourceLocation, target: *CheckState, label_str: ?[]const u8, opts: Options) bool {
     const options = checkbox_defaults.override(opts);
     var ret = false;
 
@@ -5374,14 +5406,18 @@ pub fn checkbox(src: std.builtin.SourceLocation, target: *bool, label_str: ?[]co
 
     var hovered: bool = false;
     if (dvui.clicked(b.data(), .{ .hovered = &hovered })) {
-        target.* = !target.*;
+        target.* = target.clicked();
         ret = true;
     }
 
     if (b.data().accesskit_node()) |ak_node| {
         AccessKit.nodeAddAction(ak_node, AccessKit.Action.focus);
         AccessKit.nodeAddAction(ak_node, AccessKit.Action.click);
-        AccessKit.nodeSetToggled(ak_node, if (target.*) AccessKit.Toggled.ak_true else AccessKit.Toggled.ak_false);
+        AccessKit.nodeSetToggled(ak_node, switch (target.*) {
+            .off => AccessKit.Toggled.ak_false,
+            .on => AccessKit.Toggled.ak_true,
+            .mixed => AccessKit.Toggled.mixed,
+        });
     }
 
     const check_size = options.fontGet().textHeight();
@@ -5396,7 +5432,7 @@ pub fn checkbox(src: std.builtin.SourceLocation, target: *bool, label_str: ?[]co
             focused = dvui.stateFade(b.data().id, "_focus_fade", true, dvui.hover_fade_secs);
         }
         const pressed = dvui.captured(b.data().id);
-        checkmark(target.*, focused, rs, pressed, hover_t, options);
+        checkmarkState(target.*, focused, rs, pressed, hover_t, options);
     }
 
     if (label_str) |str| {
@@ -5408,6 +5444,19 @@ pub fn checkbox(src: std.builtin.SourceLocation, target: *bool, label_str: ?[]co
 }
 
 pub fn checkmark(checked: bool, focused_alpha: f32, rs: RectScale, pressed: bool, hover_t: f32, opts: Options) void {
+    checkmarkState(.fromBool(checked), focused_alpha, rs, pressed, hover_t, opts);
+}
+
+/// Draws the box of a checkbox: empty for `off`, a check for `on`, and a dash
+/// for `mixed`, both of the latter in the highlight style.
+pub fn checkmarkState(
+    state: CheckState,
+    focused_alpha: f32,
+    rs: RectScale,
+    pressed: bool,
+    hover_t: f32,
+    opts: Options,
+) void {
     const cornerRad = opts.cornersGet().finalize(opts.theme).scale(rs.s, CornerRect.Physical);
     const outer = rs.r.snapToPixels();
     outer.fill(cornerRad, .{ .color = opts.color(.border), .fade = 1.0 });
@@ -5416,37 +5465,86 @@ pub fn checkmark(checked: bool, focused_alpha: f32, rs: RectScale, pressed: bool
         outer.stroke(cornerRad, .{ .thickness = 2 * rs.s, .color = .{ .color = dvui.themeGet().focus.opacity(focused_alpha) } });
     }
 
+    const marked = state != .off;
     var options = opts;
-    if (checked) options.style = .highlight;
+    if (marked) options.style = .highlight;
     const fill = if (pressed) options.color(.fill_press) else options.color(.fill).lerp(options.color(.fill_hover), hover_t);
-    if (checked) {
+    if (marked) {
         outer.insetAll(0.5 * rs.s).fill(cornerRad, .{ .color = fill, .fade = 1.0 });
     } else {
         outer.insetAll(rs.s).fill(cornerRad, .{ .color = fill, .fade = 1.0 });
     }
 
-    if (checked) {
-        const r = outer.insetAll(0.5 * rs.s);
-        const pad = @max(1.0, r.w / 6);
+    if (!marked) return;
 
-        var thick = @max(1.0, r.w / 5);
-        const size = r.w - (thick / 2) - pad * 2;
-        const third = size / 3.0;
-        const x = r.x + pad + (0.25 * thick) + third;
-        const y = r.y + pad + (0.25 * thick) + size - (third * 0.5);
+    const r = outer.insetAll(0.5 * rs.s);
+    const pad = @max(1.0, r.w / 6);
 
-        thick /= 1.5;
-        // Keeps the look from before Path.stroke centered its fade and capped squares at half the width.
-        const width = thick + 0.5;
-        const cap = width / 2 / std.math.sqrt2;
+    var thick = @max(1.0, r.w / 5);
+    const size = r.w - (thick / 2) - pad * 2;
 
-        var path: Path.Builder = .init(dvui.currentWindow().lifo());
-        defer path.deinit();
-        path.addPoint(.{ .x = x - third - cap, .y = y - third - cap });
-        path.addPoint(.{ .x = x, .y = y });
-        path.addPoint(.{ .x = x + third * 2 + cap, .y = y - third * 2 - cap });
-        dvui.Path.stroke(&.{path.build()}, .{ .thickness = width, .color = options.color(.text), .endcap_style = .square });
+    thick /= 1.5;
+    // Keeps the look from before Path.stroke centered its fade and capped squares at half the width.
+    const width = thick + 0.5;
+
+    var path: Path.Builder = .init(dvui.currentWindow().lifo());
+    defer path.deinit();
+    switch (state) {
+        .off => unreachable,
+        .on => {
+            const third = size / 3.0;
+            const x = r.x + pad + (0.25 * thick * 1.5) + third;
+            const y = r.y + pad + (0.25 * thick * 1.5) + size - (third * 0.5);
+            const cap = width / 2 / std.math.sqrt2;
+            path.addPoint(.{ .x = x - third - cap, .y = y - third - cap });
+            path.addPoint(.{ .x = x, .y = y });
+            path.addPoint(.{ .x = x + third * 2 + cap, .y = y - third * 2 - cap });
+        },
+        .mixed => {
+            // A dash across the middle, as wide as the check, its square caps within it.
+            const y = r.y + r.h / 2;
+            const half = r.w / 2 - pad - width / 2;
+            path.addPoint(.{ .x = r.x + r.w / 2 - half, .y = y });
+            path.addPoint(.{ .x = r.x + r.w / 2 + half, .y = y });
+        },
     }
+    dvui.Path.stroke(&.{path.build()}, .{ .thickness = width, .color = options.color(.text), .endcap_style = .square });
+}
+
+test "a click on a checkbox turns off and mixed on, and on off" {
+    var t = try dvui.testing.init(.{});
+    defer t.deinit();
+
+    const Temp = struct {
+        var state: CheckState = .mixed;
+        var checked: bool = false;
+        var clicks: u32 = 0;
+        fn frame() !dvui.App.Result {
+            var col = dvui.box(@src(), .{}, .{});
+            defer col.deinit();
+            if (dvui.checkboxState(@src(), &state, "three", .{ .tag = "three" })) clicks += 1;
+            if (dvui.checkbox(@src(), &checked, "two", .{ .tag = "two" })) clicks += 1;
+            return .ok;
+        }
+        fn clickOn(name: []const u8) !void {
+            try dvui.testing.moveTo(name);
+            try dvui.testing.click(.left);
+            _ = try dvui.testing.step(frame);
+        }
+    };
+
+    try dvui.testing.settle(Temp.frame);
+    try Temp.clickOn("three");
+    try std.testing.expectEqual(CheckState.on, Temp.state);
+    try Temp.clickOn("three");
+    try std.testing.expectEqual(CheckState.off, Temp.state);
+    try Temp.clickOn("three");
+    try std.testing.expectEqual(CheckState.on, Temp.state);
+    try Temp.clickOn("two");
+    try std.testing.expect(Temp.checked);
+    try Temp.clickOn("two");
+    try std.testing.expect(!Temp.checked);
+    try std.testing.expectEqual(5, Temp.clicks);
 }
 
 pub var radio_defaults: Options = .{
